@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - Upgrade all engine entry points to ECharts 6.1.0 and GL 2.1.0, adopting v6
   styling and layout. Add Chord, Matrix, Thumbnail, nested coordinates, axis
@@ -41,9 +41,8 @@
   `DataZoomEmphasis`; reuse `ItemStyle` with new dash offset, cap, join and miter
   limit properties and the `BorderCap` and `BorderJoin` enums.
 
-These are breaking changes intended for 0.7.0, without a version bump or release
-in this change. Old callback JSON has no compatibility reader. `HandleLabel`
-and its normal/emphasis DataZoom settings are included with the engine upgrade.
+Old callback JSON has no compatibility reader. See the migration guide above
+before opening charts saved by earlier releases.
 
 ## 0.6.0
 - Add deserialization support [#172](https://github.com/yuankunzhang/charming/pull/172)
