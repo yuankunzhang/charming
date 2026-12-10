@@ -300,10 +300,11 @@ def select_paths(paths, full_reason=None):
                 or path.endswith(".nix")
                 or path.startswith((".cargo/", "scripts/", "ci/", ".github/workflows/", "nix/"))
             )
+            # Name prefixes can also match build inputs, e.g. LICENSES.toml.
             docs = path in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "AGENTS.md", "docs/echarts6.md",
-                            ".github/pull_request_template.md") or (
-                len(parts) == 1 and path.startswith("LICENSE")
-            ) or (len(parts) == 3 and parts[0] == "examples" and parts[2].startswith("README"))
+                            ".github/pull_request_template.md", "LICENSE-APACHE", "LICENSE-MIT") or (
+                known_example and len(parts) == 3 and parts[2] == "README.md"
+            )
             nix_required |= not docs
             if manifest or infrastructure:
                 full(f"{path}: shared build/environment input")

@@ -44,7 +44,11 @@ class SelectionTests(unittest.TestCase):
             "AGENTS.md": set(),
             "docs/echarts6.md": set(),
             "docs/unknown.md": all_jobs,
+            "LICENSE-APACHE": set(),
             "LICENSE-MIT": set(),
+            "LICENSES.toml": all_jobs,
+            "examples/unknown/README.md": all_jobs,
+            "examples/yew-demo/README.toml": {"examples_enabled", "nix_required"},
             ".github/pull_request_template.md": set(),
             "unknown/path": all_jobs,
         }
@@ -293,6 +297,10 @@ class ReuseTests(unittest.TestCase):
             ("pull_request", ["", "unproven-tree"], None, ["Cargo.lock"], False),
             ("pull_request", ["", self.merge, "", ""], "README.md\0", ["Cargo.lock"], True),
             ("pull_request", ["", self.merge, "", ""], "Cargo.lock\0", ["Cargo.lock"], False),
+            ("pull_request", ["", self.merge, "", ""], "LICENSES.toml\0",
+             ["Cargo.lock", "LICENSES.toml"], False),
+            ("pull_request", ["", self.merge, "", ""], "examples/yew-demo/README.toml\0",
+             ["Cargo.lock", "examples/yew-demo/README.toml"], False),
             ("pull_request", ["", self.merge, "README.md"], None, ["Cargo.lock"], False),
             ("pull_request", ["", self.merge, "", ""], "README.md\0",
              ["examples/yew-demo/index.html"], False),
@@ -540,9 +548,13 @@ class RunnerTests(unittest.TestCase):
                 for name in ("wasm-bindgen", "js-sys", "web-sys", "v8")
             ] + ([{"name": "dioxus", "version": versions["dioxus-cli"]}]
                  if "/dioxus-" in lock else [])}
-        with patch.object(check, "tracked_files", return_value=manifests), \
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(check, "ROOT", Path(directory)), \
+             patch.object(check, "tracked_files", return_value=manifests), \
              patch.object(check, "read_toml", side_effect=documents.__getitem__), \
              patch.object(check, "command") as command:
+            (check.ROOT / "charming").mkdir()
+            (check.ROOT / "README.md").write_text("# Test README\n")
             check.preflight()
             documents["Cargo.lock"]["package"][0]["version"] = "0.2.127"
             with self.assertRaisesRegex(ValueError, "Cargo.lock: wasm-bindgen"):
