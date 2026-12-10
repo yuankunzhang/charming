@@ -1,6 +1,7 @@
 """Control-logic tests; subprocesses are stubbed and no product is compiled."""
 
 import contextlib
+from http.client import HTTPResponse, IncompleteRead
 import io
 import json
 import os
@@ -198,6 +199,10 @@ class GateTests(unittest.TestCase):
         self.invoke(needs=skipped, reused="789")
         with self.assertRaisesRegex(ValueError, "nix"):
             self.invoke(needs=dict(skipped, nix={"result": "failure"}), reused="789")
+        selected = check.select_paths(["Cargo.lock"])
+        with self.assertRaisesRegex(ValueError, "stable"):
+            self.invoke(selected=selected, needs=skipped, reused="789")
+        self.invoke(selected=selected, needs=dict(skipped, stable={"result": "success"}), reused="789")
         del skipped["native"]
         with self.assertRaisesRegex(ValueError, "native"):
             self.invoke(needs=skipped, reused="789")
@@ -232,13 +237,15 @@ class ReuseTests(unittest.TestCase):
                      f"CI proof v1: PR 42 base {self.base} tree {self.merge}"}
         self.job = {"name": "ci-gate", "conclusion": "success", "steps": [self.step]}
 
-    def verify(self, event="pull_request", *, payload=None):
+    def verify(self, event="pull_request", *, payload=None, api_error=None, match_error=None):
         if payload is None:
             payload = self.pr_payload
         prior_pr = {"merged_at": "now", "base": {"ref": "main"}, "merge_commit_sha": self.head,
                     "head": {"sha": self.old}, "number": 42}
 
         def api(path, **params):
+            if api_error:
+                raise api_error
             if path.startswith("commits/"):
                 self.assertEqual(path, f"commits/{self.head}/pulls")
                 return [prior_pr]
@@ -256,7 +263,7 @@ class ReuseTests(unittest.TestCase):
             with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(file)}), \
                  patch.object(check, "github", side_effect=api), \
                  patch.object(check, "git", side_effect=git_outputs), \
-                 patch.object(check, "reusable_checkout", return_value=True) as match:
+                 patch.object(check, "reusable_checkout", return_value=True, side_effect=match_error) as match:
                 result = check.reuse_run(event, self.base, self.head, self.selected)
                 if result:
                     match.assert_called_once_with(event, git_outputs[0], self.merge,
@@ -281,22 +288,40 @@ class ReuseTests(unittest.TestCase):
 
     def test_tree_mismatch_and_insufficient_coverage_never_reuse(self):
         cases = [
-            ("push", ["", self.merge, self.merge], None, self.selected, True),
-            ("push", ["", self.merge, "other-tree"], None, self.selected, False),
-            ("pull_request", ["", "unproven-tree"], None, self.selected, False),
-            ("pull_request", ["", self.merge, "", ""], "README.md\0", self.selected, True),
-            ("pull_request", ["", self.merge, "", ""], "Cargo.lock\0", self.selected, False),
-            ("pull_request", ["", self.merge, "README.md"], None, self.selected, False),
+            ("push", ["", self.merge, self.merge], None, ["Cargo.lock"], True),
+            ("push", ["", self.merge, "other-tree"], None, ["Cargo.lock"], False),
+            ("pull_request", ["", "unproven-tree"], None, ["Cargo.lock"], False),
+            ("pull_request", ["", self.merge, "", ""], "README.md\0", ["Cargo.lock"], True),
+            ("pull_request", ["", self.merge, "", ""], "Cargo.lock\0", ["Cargo.lock"], False),
+            ("pull_request", ["", self.merge, "README.md"], None, ["Cargo.lock"], False),
             ("pull_request", ["", self.merge, "", ""], "README.md\0",
-             check.select_paths(["examples/yew-demo/index.html"]), False),
+             ["examples/yew-demo/index.html"], False),
         ]
-        for event, git_outputs, paths, old_selection, expected in cases:
+        for event, git_outputs, paths, old_paths, expected in cases:
             with self.subTest(event=event, git_outputs=git_outputs, paths=paths):
                 with patch.object(check, "git", side_effect=git_outputs), \
                      patch.object(check, "command", return_value=paths), \
-                     patch.object(check, "selection", return_value=old_selection):
+                     patch.object(check, "changed_paths", return_value=old_paths):
                     self.assertEqual(check.reusable_checkout(event, self.checkout, self.merge,
                                                              self.base, self.old, self.selected), expected)
+
+    def test_failed_historical_diff_is_not_full_prior_coverage(self):
+        failed = subprocess.CalledProcessError(128, ["git", "diff"])
+        with patch.object(check, "git", side_effect=["", self.merge, self.merge]), \
+             patch.object(check, "changed_paths", side_effect=failed):
+            with self.assertRaises(subprocess.CalledProcessError):
+                check.reusable_checkout("push", self.checkout, self.merge,
+                                        self.base, self.old, self.selected)
+        self.assertIsNone(self.verify("push", payload={}, match_error=failed))
+
+    def test_truncated_http_response_is_a_normal_miss(self):
+        socket = unittest.mock.Mock()
+        socket.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 120\r\n\r\n{}")
+        response = HTTPResponse(socket)
+        response.begin()
+        with self.assertRaises(IncompleteRead) as caught:
+            response.read()
+        self.assertIsNone(self.verify(api_error=caught.exception))
 
     def test_unavailable_evidence_is_a_normal_miss(self):
         with patch.dict(os.environ, {"GITHUB_EVENT_PATH": "/nonexistent/charming/event.json"}):

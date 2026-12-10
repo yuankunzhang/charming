@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -125,7 +126,7 @@ jobs:
 
   stable:
     needs: preflight
-    if: needs.preflight.outputs.stable == 'true' && needs.preflight.outputs.reused == ''
+    if: needs.preflight.outputs.stable == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

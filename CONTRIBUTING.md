@@ -98,7 +98,8 @@ if the difference between the two tested checkouts is only modifications to
 known documentation files. A main push can reuse a merged PR's run only if its
 recorded base is the immediately previous main commit and the Git trees are
 identical. In both cases the earlier gate must cover every selected job.
-The reused run ID appears in the gate log. Missing evidence, failed or
+The reused run ID appears in the gate log. The selected latest-stable Rust job
+always runs on the current attempt. Missing evidence, failed or
 cancelled runs, changed inputs, and direct or batched pushes run the normal
 checks. Manual dispatch always runs all jobs.
 

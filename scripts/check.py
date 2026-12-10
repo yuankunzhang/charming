@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -328,6 +329,13 @@ def select_paths(paths, full_reason=None):
     }
 
 
+def changed_paths(event, base, head):
+    if event == "pull_request":
+        base = command(["git", "merge-base", base, head], capture=True).strip()
+    return command(["git", "diff", "--name-only", "-z", "--no-renames",
+                    f"{base}..{head}", "--"], capture=True).split("\0")[:-1]
+
+
 def selection(event, base, head):
     if event not in ("pull_request", "push"):
         return select_paths([], f"{event}: full validation")
@@ -335,14 +343,9 @@ def selection(event, base, head):
            for sha in (base, head)):
         return select_paths([], "missing or zero base/head: full validation")
     try:
-        if event == "pull_request":
-            base = command(["git", "merge-base", base, head], capture=True).strip()
-        paths = command(["git", "diff", "--name-only", "-z", "--no-renames",
-                         f"{base}..{head}", "--"], capture=True).split("\0")[:-1]
+        return select_paths(changed_paths(event, base, head))
     except (OSError, subprocess.CalledProcessError) as error:
         return select_paths([], f"unavailable base/diff: {error}")
-    return select_paths(paths)
-
 
 
 PROOF = re.compile(r"CI proof v1: PR ([1-9][0-9]*) base ([0-9a-f]{40}) tree ([0-9a-f]{40})")
@@ -362,7 +365,7 @@ def git(*args):
 
 
 def coverage(selected):
-    return {job for job in ("native", "lint", "msrv", "stable") if selected[job]} | {
+    return {job for job in ("native", "lint", "msrv") if selected[job]} | {
         "example:" + row["name"] for row in selected["examples"]["include"]
     } | ({"nix-smoke"} if selected["nix_required"] else set()) | (
         {"nix-full"} if selected["nix_full"] else set()
@@ -425,7 +428,7 @@ def reuse_run(event, base, head, selected):
                         continue
                     if reusable_checkout(event, checkout, proof.group(3), base, old_head, selected):
                         return run_id
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as error:
         print(f"CI reuse unavailable; running selected checks ({type(error).__name__}).")
     return None
 
@@ -454,7 +457,9 @@ def reusable_checkout(event, checkout, proven_tree, base, old_head, selected):
             return False
     # With identical check code and the same base, recomputing the prior
     # selection establishes what the successful gate actually required.
-    return coverage(selected) <= coverage(selection("pull_request", base, old_head))
+    # A failed historical diff is missing evidence, not a full historical run.
+    previous = select_paths(changed_paths("pull_request", base, old_head))
+    return coverage(selected) <= coverage(previous)
 
 
 def emit_selection(selected, reused=None):
@@ -494,7 +499,7 @@ def gate(selected, needs, reused=""):
     errors = []
     for job in JOBS:
         flag = {"examples": "examples_enabled", "nix": "nix_required"}.get(job, job)
-        required = job == "preflight" or (not reused and selected.get(flag, False))
+        required = job == "preflight" or (selected.get(flag, False) and (job == "stable" or not reused))
         result = needs.get(job, {})
         result = result.get("result") if isinstance(result, dict) else None
         print(f"{job}: {result} (required={required})")
