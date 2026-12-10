@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = (
@@ -22,7 +25,7 @@ EXAMPLES = (
     "sycamore-demo",
     "yew-demo",
 )
-FLAGS = ("native", "lint", "msrv", "stable", "examples_enabled", "nix_full")
+FLAGS = ("native", "lint", "msrv", "stable", "examples_enabled", "nix_full", "nix_required")
 JOBS = ("preflight", "native", "lint", "msrv", "stable", "examples", "nix")
 LOCKS = ("Cargo.lock", *(f"examples/{name}/Cargo.lock" for name in EXAMPLES))
 
@@ -65,6 +68,9 @@ def preflight():
     manifests = {
         p: read_toml(p) for p in tracked_files() if Path(p).name == "Cargo.toml"
     }
+    readme = ROOT / "charming" / manifests["charming/Cargo.toml"]["package"]["readme"]
+    if not readme.is_file():
+        raise ValueError("published README is missing")
     require_version("MSRV/toolchain", rust_version(),
                     manifests["charming/Cargo.toml"]["package"]["rust-version"])
     versions = tools()
@@ -270,12 +276,13 @@ def select_paths(paths, full_reason=None):
     examples = set()
     reasons = []
     nix_full = False
+    nix_required = False
 
     def full(reason):
-        nonlocal nix_full
+        nonlocal nix_full, nix_required
         enabled.update(("native", "lint", "msrv", "stable"))
         examples.update(EXAMPLES)
-        nix_full = True
+        nix_full = nix_required = True
         reasons.append(reason)
 
     if full_reason:
@@ -293,10 +300,12 @@ def select_paths(paths, full_reason=None):
                 or path.endswith(".nix")
                 or path.startswith((".cargo/", "scripts/", "ci/", ".github/workflows/", "nix/"))
             )
+            # Name prefixes can also match build inputs, e.g. LICENSES.toml.
             docs = path in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "AGENTS.md", "docs/echarts6.md",
-                            ".github/pull_request_template.md") or (
-                len(parts) == 1 and path.startswith("LICENSE")
-            ) or (len(parts) == 3 and parts[0] == "examples" and parts[2].startswith("README"))
+                            ".github/pull_request_template.md", "LICENSE-APACHE", "LICENSE-MIT") or (
+                known_example and len(parts) == 3 and parts[2] == "README.md"
+            )
+            nix_required |= not docs
             if manifest or infrastructure:
                 full(f"{path}: shared build/environment input")
             elif docs:
@@ -315,10 +324,17 @@ def select_paths(paths, full_reason=None):
                 full(f"{path}: unknown path")
     return {
         **{key: key in enabled for key in ("native", "lint", "msrv", "stable")},
-        "examples_enabled": bool(examples), "nix_full": nix_full,
+        "examples_enabled": bool(examples), "nix_full": nix_full, "nix_required": nix_required,
         "examples": {"include": [{"name": name} for name in EXAMPLES if name in examples]},
         "reasons": reasons or ["no changed paths"],
     }
+
+
+def changed_paths(event, base, head):
+    if event == "pull_request":
+        base = command(["git", "merge-base", base, head], capture=True).strip()
+    return command(["git", "diff", "--name-only", "-z", "--no-renames",
+                    f"{base}..{head}", "--"], capture=True).split("\0")[:-1]
 
 
 def selection(event, base, head):
@@ -328,16 +344,126 @@ def selection(event, base, head):
            for sha in (base, head)):
         return select_paths([], "missing or zero base/head: full validation")
     try:
-        if event == "pull_request":
-            base = command(["git", "merge-base", base, head], capture=True).strip()
-        paths = command(["git", "diff", "--name-only", "-z", "--no-renames",
-                         f"{base}..{head}", "--"], capture=True).split("\0")[:-1]
+        return select_paths(changed_paths(event, base, head))
     except (OSError, subprocess.CalledProcessError) as error:
         return select_paths([], f"unavailable base/diff: {error}")
-    return select_paths(paths)
 
 
-def emit_selection(selected):
+PROOF = re.compile(r"CI proof v1: PR ([1-9][0-9]*) base ([0-9a-f]{40}) tree ([0-9a-f]{40})")
+
+
+def github(path, **params):
+    query = f"?{urlencode(params)}" if params else ""
+    request = Request(f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}{query}",
+                      headers={"Accept": "application/vnd.github+json",
+                               "Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+    with urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+
+def git(*args):
+    return command(["git", *args], capture=True).strip()
+
+
+def coverage(selected):
+    return {job for job in ("native", "lint", "msrv") if selected[job]} | {
+        "example:" + row["name"] for row in selected["examples"]["include"]
+    } | ({"nix-smoke"} if selected["nix_required"] else set()) | (
+        {"nix-full"} if selected["nix_full"] else set()
+    )
+
+
+def prior_candidate(event, base, before, head, pull):
+    if event == "pull_request":
+        if re.fullmatch(r"[0-9a-f]{40}", before) and before != head and pull.isdecimal():
+            return before, pull
+    elif event == "push":
+        # Never infer a merge from its subject or from parent count (squash merges have one parent).
+        if git("rev-parse", "HEAD^") != base:
+            return None
+        matched = [
+            pr for pr in github(f"commits/{head}/pulls", per_page=20)
+            if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == head
+        ]
+        if len(matched) == 1:
+            return matched[0]["head"]["sha"], str(matched[0]["number"])
+    return None
+
+
+def reuse_run(event, base, head, selected):
+    if event not in {"pull_request", "push"} or not coverage(selected):
+        return None
+    try:
+        with open(os.environ["GITHUB_EVENT_PATH"]) as file:
+            payload = json.load(file)
+        if event == "pull_request" and payload["action"] != "synchronize":
+            return None
+        checkout = git("rev-parse", "HEAD")
+        if event == "pull_request" and git("show", "-s", "--format=%P", checkout).split() != [base, head]:
+            return None
+        if event == "push" and (checkout != head or payload.get("forced")):
+            return None
+        candidate = prior_candidate(event, base, payload.get("before", ""), head,
+                                    str(payload.get("number", "")))
+        if not candidate:
+            return None
+        old_head, number = candidate
+        if not re.fullmatch(r"[0-9a-f]{40}", old_head) or not re.fullmatch(r"[0-9a-f]{40}", base):
+            return None
+        runs = github("actions/workflows/rust.yml/runs", event="pull_request",
+                      head_sha=old_head, per_page=1)["workflow_runs"]
+        for run in runs[:1]:
+            if (run["head_sha"] != old_head or run["event"] != "pull_request"
+                    or run["conclusion"] != "success"):
+                continue
+            run_id, attempt = int(run["id"]), int(run["run_attempt"])
+            if run_id <= 0 or attempt <= 0:
+                continue
+            jobs = github(f"actions/runs/{run_id}/attempts/{attempt}/jobs", per_page=100)["jobs"]
+            for job in jobs:
+                if job["name"] != "ci-gate" or job["conclusion"] != "success":
+                    continue
+                for step in job["steps"]:
+                    proof = PROOF.fullmatch(step["name"])
+                    if not proof or step["conclusion"] != "success" or proof.group(1, 2) != (number, base):
+                        continue
+                    if reusable_checkout(event, checkout, proof.group(3), base, old_head, selected):
+                        return run_id
+    except (OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as error:
+        print(f"CI reuse unavailable; running selected checks ({type(error).__name__}).")
+    return None
+
+
+def reusable_checkout(event, checkout, proven_tree, base, old_head, selected):
+    # Verify the old checkout against GitHub's base and head; do not depend on
+    # the synthetic merge commit remaining fetchable after another PR push.
+    try:
+        git("cat-file", "-e", f"{old_head}^{{commit}}")
+    except subprocess.CalledProcessError:
+        subprocess.run(["git", "fetch", "--no-tags", "--no-write-fetch-head", "origin", old_head],
+                       cwd=ROOT, check=True, timeout=15)
+    if git("merge-tree", "--write-tree", base, old_head) != proven_tree:
+        return False
+    if event == "push":
+        if git("rev-parse", f"{checkout}^{{tree}}") != proven_tree:
+            return False
+    else:
+        if git("diff", "--name-only", "--no-renames", "--diff-filter=ADRTUXB", proven_tree, checkout, "--"):
+            return False
+        if git("diff", "--summary", "--no-renames", proven_tree, checkout, "--"):
+            return False
+        paths = command(["git", "diff", "--name-only", "--no-renames", "-z",
+                         proven_tree, checkout, "--"], capture=True).split("\0")[:-1]
+        if select_paths(paths)["nix_required"]:
+            return False
+    # With identical check code and the same base, recomputing the prior
+    # selection establishes what the successful gate actually required.
+    # A failed historical diff is missing evidence, not a full historical run.
+    previous = select_paths(changed_paths("pull_request", base, old_head))
+    return coverage(selected) <= coverage(previous)
+
+
+def emit_selection(selected, reused=None):
     encoded = json.dumps(selected, separators=(",", ":"))
     print(encoded)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -345,9 +471,10 @@ def emit_selection(selected):
             for key in (*FLAGS, "examples"):
                 output.write(f"{key}={json.dumps(selected[key], separators=(',', ':'))}\n")
             output.write(f"selection={encoded}\n")
+            output.write(f"reused={reused or ''}\n")
 
 
-def gate(selected, needs):
+def gate(selected, needs, reused=""):
     if not isinstance(selected, dict) or any(type(selected.get(k)) is not bool for k in FLAGS):
         raise ValueError("selection must contain boolean task flags")
     matrix = selected.get("examples")
@@ -365,12 +492,15 @@ def gate(selected, needs):
         raise ValueError("selection has invalid reasons")
     if not isinstance(needs, dict):
         raise ValueError("needs must be an object")
+    if reused and not re.fullmatch(r"[1-9][0-9]*", reused):
+        raise ValueError("invalid previous CI run")
+    if reused:
+        print(f"Reusing verified checks from GitHub Actions run {reused}")
     print("Selection: " + json.dumps(selected))
     errors = []
     for job in JOBS:
-        required = job in ("preflight", "nix") or selected.get(
-            "examples_enabled" if job == "examples" else job, False
-        )
+        flag = {"examples": "examples_enabled", "nix": "nix_required"}.get(job, job)
+        required = job == "preflight" or (selected.get(flag, False) and (job == "stable" or not reused))
         result = needs.get(job, {})
         result = result.get("result") if isinstance(result, dict) else None
         print(f"{job}: {result} (required={required})")
@@ -393,6 +523,7 @@ def main():
     selector.add_argument("--event", required=True)
     selector.add_argument("--base", default="")
     selector.add_argument("--head", default="")
+    selector.add_argument("--reuse", action="store_true")
     commands.add_parser("gate")
     args = parser.parse_args()
     try:
@@ -401,9 +532,12 @@ def main():
                 parser.error("only 'run example' requires NAME")
             run(args.task, args.name)
         elif args.command == "select":
-            emit_selection(selection(args.event, args.base, args.head))
+            selected = selection(args.event, args.base, args.head)
+            reused = reuse_run(args.event, args.base, args.head, selected) if args.reuse else None
+            emit_selection(selected, reused)
         else:
-            gate(json.loads(os.environ["CI_SELECTION_JSON"]), json.loads(os.environ["CI_NEEDS_JSON"]))
+            gate(json.loads(os.environ["CI_SELECTION_JSON"]), json.loads(os.environ["CI_NEEDS_JSON"]),
+                 os.environ.get("CI_REUSED_RUN", ""))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"{args.command} {getattr(args, 'task', '')}: {error}", file=sys.stderr)
         return 1
