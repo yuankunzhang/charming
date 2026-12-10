@@ -83,15 +83,24 @@ the fixed project toolchain; `all` and `nix-full` use that fixed toolchain.
 ## CI selection and local verification
 
 The Rust workflow runs on main pull requests, main pushes and manual dispatch.
-Preflight and Nix smoke always run. Shared build inputs (manifests, locks,
+Preflight and the final ci-gate always run. Documentation-only changes skip
+product jobs and Nix smoke; preflight still checks that the published README
+exists. Other changes keep Nix smoke. Shared build inputs (manifests, locks,
 toolchains, runner, tools, workflows and Nix configuration) select all jobs and
 Nix full. Library code selects native, lint, MSRV, stable and all examples;
 gallery/snapshot changes select native and lint. Example changes select that
-example. Documentation selects preflight only, alongside Nix smoke. Rules form
-a union; unknown paths, unavailable comparisons and manual dispatch select all.
+example. Rules form a union; unknown paths, unavailable comparisons and manual
+dispatch select all.
+
 PR selection uses the merge base, while jobs test GitHub's merge checkout.
-`ci-gate` requires every selected job to succeed. A pending, cancelled, missing
-or unexpectedly skipped job does not pass.
+A documentation follow-up can reuse a successful run of the same PR and base
+if the difference between the two tested checkouts is only modifications to
+known documentation files. A main push can reuse a merged PR's run only if its
+recorded base is the immediately previous main commit and the Git trees are
+identical. In both cases the earlier gate must cover every selected job.
+The reused run ID appears in the gate log. Missing evidence, failed or
+cancelled runs, changed inputs, and direct or batched pushes run the normal
+checks. Manual dispatch always runs all jobs.
 
 Leave product builds and Nix checks to applicable CI. The local exception for
 changes to CI control logic is:

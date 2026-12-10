@@ -23,6 +23,9 @@ env:
 
 jobs:
   preflight:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -32,6 +35,8 @@ jobs:
       stable: ${{ steps.select.outputs.stable }}
       examples_enabled: ${{ steps.select.outputs.examples_enabled }}
       examples: ${{ steps.select.outputs.examples }}
+      nix_required: ${{ steps.select.outputs.nix_required }}
+      reused: ${{ steps.select.outputs.reused }}
       nix_full: ${{ steps.select.outputs.nix_full }}
       selection: ${{ steps.select.outputs.selection }}
     steps:
@@ -57,14 +62,15 @@ jobs:
       - id: select
         name: Select checks
         env:
+          GH_TOKEN: ${{ github.token }}
           CI_EVENT: ${{ github.event_name }}
           CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/check.py select --event "$CI_EVENT" --base "$CI_BASE" --head "$CI_HEAD"
+        run: python3 scripts/check.py select --event "$CI_EVENT" --base "$CI_BASE" --head "$CI_HEAD" --reuse
 
   native:
     needs: preflight
-    if: needs.preflight.outputs.native == 'true'
+    if: needs.preflight.outputs.native == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -82,7 +88,7 @@ jobs:
 
   lint:
     needs: preflight
-    if: needs.preflight.outputs.lint == 'true'
+    if: needs.preflight.outputs.lint == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -101,7 +107,7 @@ jobs:
 
   msrv:
     needs: preflight
-    if: needs.preflight.outputs.msrv == 'true'
+    if: needs.preflight.outputs.msrv == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -119,7 +125,7 @@ jobs:
 
   stable:
     needs: preflight
-    if: needs.preflight.outputs.stable == 'true'
+    if: needs.preflight.outputs.stable == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -138,7 +144,7 @@ jobs:
 
   examples:
     needs: preflight
-    if: needs.preflight.outputs.examples_enabled == 'true'
+    if: needs.preflight.outputs.examples_enabled == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -203,7 +209,7 @@ jobs:
 
   nix:
     needs: preflight
-    if: always()
+    if: needs.preflight.outputs.nix_required == 'true' && needs.preflight.outputs.reused == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -268,5 +274,15 @@ jobs:
       - name: Require selected checks to succeed
         env:
           CI_SELECTION_JSON: ${{ needs.preflight.outputs.selection }}
+          CI_REUSED_RUN: ${{ needs.preflight.outputs.reused }}
           CI_NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/check.py gate
+      - if: github.event_name == 'pull_request'
+        id: tested
+        name: Read tested Git tree
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        name: "CI proof v1: PR ${{ github.event.pull_request.number }} base ${{ github.event.pull_request.base.sha }} tree ${{ steps.tested.outputs.tree }}"
+        run: ':'

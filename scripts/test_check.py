@@ -16,7 +16,7 @@ import check
 
 class SelectionTests(unittest.TestCase):
     def test_path_table(self):
-        all_jobs = {"native", "lint", "msrv", "stable", "examples_enabled", "nix_full"}
+        all_jobs = {"native", "lint", "msrv", "stable", "examples_enabled", "nix_full", "nix_required"}
         cases = {
             "Cargo.toml": all_jobs,
             "Cargo.lock": all_jobs,
@@ -35,8 +35,8 @@ class SelectionTests(unittest.TestCase):
             ".envrc": all_jobs,
             "charming/src/lib.rs": all_jobs - {"nix_full"},
             "charming_macros/src/lib.rs": all_jobs - {"nix_full"},
-            "gallery/src/images.rs": {"native", "lint"},
-            "img/chart.svg": {"native", "lint"},
+            "gallery/src/images.rs": {"native", "lint", "nix_required"},
+            "img/chart.svg": {"native", "lint", "nix_required"},
             "README.md": set(),
             "CHANGELOG.md": set(),
             "CONTRIBUTING.md": set(),
@@ -51,13 +51,13 @@ class SelectionTests(unittest.TestCase):
             cases[f"examples/{name}/Cargo.toml"] = all_jobs
             cases[f"examples/{name}/Cargo.lock"] = all_jobs
             cases[f"examples/{name}/README.md"] = set()
-            cases[f"examples/{name}/src/main.rs"] = {"examples_enabled"}
+            cases[f"examples/{name}/src/main.rs"] = {"examples_enabled", "nix_required"}
         for path, expected in cases.items():
             with self.subTest(path=path):
                 selected = check.select_paths([path])
                 self.assertEqual({k for k in check.FLAGS if selected[k]}, expected)
                 names = [e["name"] for e in selected["examples"]["include"]]
-                if expected == {"examples_enabled"}:
+                if expected == {"examples_enabled", "nix_required"}:
                     self.assertEqual(names, [path.split("/")[1]])
                 elif "examples_enabled" in expected:
                     self.assertEqual(names, list(check.EXAMPLES))
@@ -141,7 +141,7 @@ class SelectionTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     check.emit_selection(selected)
             lines = dict(line.split("=", 1) for line in path.read_text().splitlines())
-        self.assertEqual(set(lines), {*check.FLAGS, "examples", "selection"})
+        self.assertEqual(set(lines), {*check.FLAGS, "examples", "selection", "reused"})
         self.assertEqual(lines["native"], "true")
         self.assertEqual(json.loads(lines["examples"]), selected["examples"])
         self.assertEqual(json.loads(lines["selection"]), selected)
@@ -155,17 +155,17 @@ class GateTests(unittest.TestCase):
             for job in check.JOBS
         }
 
-    def invoke(self, selected=None, needs=None):
+    def invoke(self, selected=None, needs=None, reused=""):
         with contextlib.redirect_stdout(io.StringIO()):
             check.gate(self.selected if selected is None else selected,
-                       self.needs if needs is None else needs)
+                       self.needs if needs is None else needs, reused)
 
     def test_success_and_expected_skip(self):
         self.invoke()
         self.invoke(needs={job: {"result": "success"} for job in check.JOBS})
         docs = check.select_paths(["README.md"])
         self.invoke(selected=docs, needs={
-            job: {"result": "success" if job in ("preflight", "nix") else "skipped"}
+            job: {"result": "success" if job == "preflight" else "skipped"}
             for job in check.JOBS
         })
 
@@ -192,6 +192,16 @@ class GateTests(unittest.TestCase):
             with self.subTest(job=job), self.assertRaisesRegex(ValueError, job):
                 self.invoke(selected=full, needs=needs)
 
+    def test_reused_gate_still_rejects_failure_and_missing_jobs(self):
+        skipped = {job: {"result": "skipped"} for job in check.JOBS}
+        skipped["preflight"] = {"result": "success"}
+        self.invoke(needs=skipped, reused="789")
+        with self.assertRaisesRegex(ValueError, "nix"):
+            self.invoke(needs=dict(skipped, nix={"result": "failure"}), reused="789")
+        del skipped["native"]
+        with self.assertRaisesRegex(ValueError, "native"):
+            self.invoke(needs=skipped, reused="789")
+
     def test_malformed_selection_and_needs(self):
         invalid = [None, [], {}, dict(self.selected, native="true"),
                    dict(self.selected, examples=None), dict(self.selected, reasons=[]),
@@ -208,6 +218,89 @@ class GateTests(unittest.TestCase):
             with self.subTest(needs=needs), self.assertRaises(ValueError):
                 with contextlib.redirect_stdout(io.StringIO()):
                     check.gate(self.selected, needs)
+
+
+class ReuseTests(unittest.TestCase):
+    base, head, old, merge, checkout = (char * 40 for char in "abcde")
+
+    def setUp(self):
+        self.selected = check.select_paths(["Cargo.lock"])
+        self.pr_payload = {"action": "synchronize", "before": self.old, "number": 42}
+        self.run_info = {"head_sha": self.old, "event": "pull_request",
+                         "conclusion": "success", "id": 789, "run_attempt": 2}
+        self.step = {"conclusion": "success", "name":
+                     f"CI proof v1: PR 42 base {self.base} tree {self.merge}"}
+        self.job = {"name": "ci-gate", "conclusion": "success", "steps": [self.step]}
+
+    def verify(self, event="pull_request", *, payload=None):
+        if payload is None:
+            payload = self.pr_payload
+        prior_pr = {"merged_at": "now", "base": {"ref": "main"}, "merge_commit_sha": self.head,
+                    "head": {"sha": self.old}, "number": 42}
+
+        def api(path, **params):
+            if path.startswith("commits/"):
+                self.assertEqual(path, f"commits/{self.head}/pulls")
+                return [prior_pr]
+            if path.startswith("actions/workflows"):
+                self.assertEqual(params["head_sha"], self.old)
+                return {"workflow_runs": [self.run_info]}
+            self.assertEqual(path, "actions/runs/789/attempts/2/jobs")
+            return {"jobs": [self.job]}
+
+        git_outputs = ([self.checkout, f"{self.base} {self.head}"] if event == "pull_request"
+                       else [self.head, self.base])
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d, "event.json")
+            file.write_text(json.dumps(payload))
+            with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(file)}), \
+                 patch.object(check, "github", side_effect=api), \
+                 patch.object(check, "git", side_effect=git_outputs), \
+                 patch.object(check, "reusable_checkout", return_value=True) as match:
+                result = check.reuse_run(event, self.base, self.head, self.selected)
+                if result:
+                    match.assert_called_once_with(event, git_outputs[0], self.merge,
+                                                  self.base, self.old, self.selected)
+                return result
+
+    def test_synchronize_and_single_merge_reuse_the_verified_run(self):
+        self.assertEqual(self.verify(), 789)
+        self.assertEqual(self.verify("push", payload={}), 789)
+        self.assertIsNone(self.verify("push", payload={"forced": True}))
+        self.assertIsNone(self.verify(payload=dict(self.pr_payload, action="opened")))
+
+    def test_wrong_base_pr_or_non_success_has_no_proof(self):
+        for number, base, conclusion in [(3, self.base, "success"), (42, self.old, "success"),
+                                         (42, self.base, "failure"), (42, self.base, "skipped")]:
+            with self.subTest(number=number, base=base, conclusion=conclusion):
+                self.step.update(conclusion=conclusion, name=f"CI proof v1: PR {number} base {base} tree {self.merge}")
+                self.assertIsNone(self.verify())
+        self.run_info["conclusion"] = "failure"
+        self.step.update(conclusion="success", name=f"CI proof v1: PR 42 base {self.base} tree {self.merge}")
+        self.assertIsNone(self.verify())
+
+    def test_tree_mismatch_and_insufficient_coverage_never_reuse(self):
+        cases = [
+            ("push", ["", self.merge, self.merge], None, self.selected, True),
+            ("push", ["", self.merge, "other-tree"], None, self.selected, False),
+            ("pull_request", ["", "unproven-tree"], None, self.selected, False),
+            ("pull_request", ["", self.merge, "", ""], "README.md\0", self.selected, True),
+            ("pull_request", ["", self.merge, "", ""], "Cargo.lock\0", self.selected, False),
+            ("pull_request", ["", self.merge, "README.md"], None, self.selected, False),
+            ("pull_request", ["", self.merge, "", ""], "README.md\0",
+             check.select_paths(["examples/yew-demo/index.html"]), False),
+        ]
+        for event, git_outputs, paths, old_selection, expected in cases:
+            with self.subTest(event=event, git_outputs=git_outputs, paths=paths):
+                with patch.object(check, "git", side_effect=git_outputs), \
+                     patch.object(check, "command", return_value=paths), \
+                     patch.object(check, "selection", return_value=old_selection):
+                    self.assertEqual(check.reusable_checkout(event, self.checkout, self.merge,
+                                                             self.base, self.old, self.selected), expected)
+
+    def test_unavailable_evidence_is_a_normal_miss(self):
+        with patch.dict(os.environ, {"GITHUB_EVENT_PATH": "/nonexistent/charming/event.json"}):
+            self.assertIsNone(check.reuse_run("pull_request", self.base, self.head, self.selected))
 
 
 class RunnerTests(unittest.TestCase):
@@ -412,7 +505,7 @@ class RunnerTests(unittest.TestCase):
         versions = check.tools()
         documents = {
             "Cargo.toml": {},
-            "charming/Cargo.toml": {"package": {"rust-version": check.rust_version()}},
+            "charming/Cargo.toml": {"package": {"rust-version": check.rust_version(), "readme": "../README.md"}},
             "rust-toolchain.toml": {"toolchain": {"channel": check.rust_version()}},
             "ci/tools.toml": versions,
         }
