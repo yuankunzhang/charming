@@ -2,6 +2,10 @@
 
 ## 0.7.0
 
+- Raise the minimum supported Rust version from 1.85 to 1.98.1.
+- `MarkPoint` and `Map` no longer implement `PartialOrd`. If you sort or compare
+  these types, choose an explicit comparison key in your application.
+
 - Upgrade all engine entry points to ECharts 6.1.0 and GL 2.1.0, adopting v6
   styling and layout. Add Chord, Matrix, Thumbnail, nested coordinates, axis
   breaks/jitter, new text and interaction options, and usable Map/Lines,

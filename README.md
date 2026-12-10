@@ -14,10 +14,8 @@ Highlights:
 
 ## JavaScript callbacks and saved charts
 
-The next incompatible release (planned for 0.7.0) stores JavaScript source in
-the same form on native and WASM targets. This change does not bump the package
-version or publish a release. `JsFunction::from` accepts a complete function
-expression; `JsFunction::new_with_args(args, body)` builds one. Construction,
+Charming 0.7.0 stores JavaScript source in the same form on native and WASM
+targets. `JsFunction::from` accepts a complete function expression; `JsFunction::new_with_args(args, body)` builds one. Construction,
 cloning and serialization do not execute JavaScript. Equality compares source
 text and ordering is lexicographic.
 
