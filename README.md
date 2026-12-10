@@ -14,10 +14,8 @@ Highlights:
 
 ## JavaScript callbacks and saved charts
 
-The next incompatible release (planned for 0.7.0) stores JavaScript source in
-the same form on native and WASM targets. This change does not bump the package
-version or publish a release. `JsFunction::from` accepts a complete function
-expression; `JsFunction::new_with_args(args, body)` builds one. Construction,
+Charming 0.7.0 stores JavaScript source in the same form on native and WASM
+targets. `JsFunction::from` accepts a complete function expression; `JsFunction::new_with_args(args, body)` builds one. Construction,
 cloning and serialization do not execute JavaScript. Equality compares source
 text and ordering is lexicographic.
 
@@ -48,7 +46,7 @@ and retains an existing instance. Updates do not promise rollback. Errors from
 later interactive callbacks belong to the JavaScript runtime.
 
 Charming now uses ECharts 6.1.0 and GL 2.1.0 with the v6 default appearance.
-See the [ECharts 6 migration guide](docs/echarts6.md) for calendar arrays,
+See the [ECharts 6 migration guide](https://github.com/yuankunzhang/charming/blob/main/docs/echarts6.md) for calendar arrays,
 named Custom renderers, new chart/layout options, resource registration and
 browser instance methods. The DataZoom and callback integration from
 [#221](https://github.com/yuankunzhang/charming/pull/221) remains part of this
@@ -149,9 +147,9 @@ As another example, the code file [gallery/src/dataset/encode_and_matrix.rs](./g
 ### MSRV
 
 The minimum supported Rust version (MSRV) is declared in
-[charming/Cargo.toml](charming/Cargo.toml). The fixed development toolchain in
-[rust-toolchain.toml](rust-toolchain.toml) agrees with it. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the MSRV policy and verification commands.
+[charming/Cargo.toml](https://github.com/yuankunzhang/charming/blob/main/charming/Cargo.toml). The fixed development toolchain in
+[rust-toolchain.toml](https://github.com/yuankunzhang/charming/blob/main/rust-toolchain.toml) agrees with it. See
+[CONTRIBUTING.md](https://github.com/yuankunzhang/charming/blob/main/CONTRIBUTING.md) for the MSRV policy and verification commands.
 
 For development, enter the Linux environment with `nix develop` and use
 `python3 scripts/check.py run all`. Native all-features linting does not verify
