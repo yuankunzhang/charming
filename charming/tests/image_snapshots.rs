@@ -5,7 +5,7 @@ use resvg::{
 use std::path::{Path, PathBuf};
 use test_each_file::test_each_path;
 
-test_each_path! { in "./img" => image_snapshot }
+test_each_path! { in "./crates/charming/img" => image_snapshot }
 fn image_snapshot(old_path: &Path) {
     let test_path_elements = old_path.iter().map(|e| {
         if e.to_str().unwrap() == "img" {
