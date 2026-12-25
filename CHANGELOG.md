@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Breaking WASM API: move live chart operations from `WasmRenderer` onto
+  `Echarts`. Replace both resize entry points with fallible typed `resize`.
+  `ChartResize::silent` is now `Option<bool>`. Omit it to inherit a pending
+  update's event setting. `ChartResize::new` still accepts a `bool`.
+- Render directly into a caller-provided DOM element without requiring an ID.
+  Repeated renders merge options into the target's existing instance and
+  reject instances associated with a different element.
+- Export the live chart as a data URL using ECharts options. Reject zero-size
+  Canvas exports before they can hide components, and report empty Canvas
+  data URLs as errors. See the [WASM migration guide](README.md#wasm-instance-api-08-migration)
+  for synchronous and animated exports.
+
 ## 0.7.0
 
 - Raise the minimum supported Rust version from 1.85 to 1.98.1.
