@@ -57,6 +57,8 @@ impl WasmRenderer {
     }
 
     /// Render into the element with this ID in the current document.
+    /// Repeated renders merge options into the element's existing instance.
+    /// The renderer's initial settings apply when creating an instance.
     pub fn render(&self, id: &str, chart: &Chart) -> Result<Echarts, EchartsError> {
         self.render_with(chart, || {
             let window = web_sys::window().ok_or(EchartsError::WasmError(
@@ -112,6 +114,11 @@ impl WasmRenderer {
             .map_err(|error| EchartsError::WasmError(error.to_string()))?,
         )
         .map_err(wasm_error)?;
+        if !is_new && echarts.get_dom().map_err(wasm_error)? != JsValue::from(element) {
+            return Err(EchartsError::WasmError(
+                "existing ECharts instance belongs to a different element".to_owned(),
+            ));
+        }
         if let Err(error) = echarts.set_option(option) {
             if is_new {
                 let _ = echarts.dispose();
@@ -132,14 +139,31 @@ impl Echarts {
     }
 
     /// Export the current rendered chart with ECharts options (or `JsValue::UNDEFINED`).
-    /// The live painter determines the returned image format.
+    /// The live painter determines the image format. Empty images and zero-size Canvas charts
+    /// return `WasmError`. For animated updates, subscribe to `finished` before updating to
+    /// capture the final frame.
     pub fn get_data_url(&self, options: JsValue) -> Result<String, EchartsError> {
+        if self.is_disposed().map_err(wasm_error)?.is_falsy()
+            && (self.get_width().map_err(wasm_error)? == 0.0
+                || self.get_height().map_err(wasm_error)? == 0.0)
+            && self
+                .get_zr()
+                .and_then(|zr| zr.painter())
+                .and_then(|painter| painter.get_type())
+                .map_err(wasm_error)?
+                == "canvas"
+        {
+            // shortcut: guard only zero-size Canvas, revisit after ECharts restores components on export errors.
+            return Err(EchartsError::WasmError(
+                "cannot export a zero-size Canvas chart".to_owned(),
+            ));
+        }
         self.get_data_url_raw(options)
             .map_err(wasm_error)?
             .as_string()
-            .filter(|url| !url.is_empty())
+            .filter(|url| !url.is_empty() && url != "data:,")
             .ok_or_else(|| {
-                EchartsError::WasmError("getDataURL did not return a nonempty string".to_owned())
+                EchartsError::WasmError("getDataURL did not return a nonempty image URL".to_owned())
             })
     }
 
@@ -252,8 +276,10 @@ pub struct ChartResize {
     /// New height; omit to keep the current sizing mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<ResizeDimension>,
-    /// Suppress events on resize if true.
-    pub silent: bool,
+    /// Suppress events with `Some(true)` or allow them with `Some(false)`.
+    /// Omit to inherit the silence setting of a pending update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silent: Option<bool>,
     /// Resize animation options.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub animation: Option<Animation>,
@@ -273,7 +299,7 @@ impl ChartResize {
         Self {
             width: Some(ResizeDimension::Pixels(width)),
             height: Some(ResizeDimension::Pixels(height)),
-            silent,
+            silent: Some(silent),
             animation,
         }
     }
@@ -317,6 +343,9 @@ extern "C" {
 
     #[wasm_bindgen(catch, js_namespace = echarts, js_name = getInstanceByDom)]
     fn get_instance_by_dom(element: &web_sys::Element) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(catch, method, js_name = getDom)]
+    fn get_dom(this: &Echarts) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(catch, method, js_name = "setOption")]
     fn set_option(this: &Echarts, option: JsValue) -> Result<(), JsValue>;
@@ -370,6 +399,28 @@ extern "C" {
 
     #[wasm_bindgen(catch, method, js_name = resize)]
     fn resize_raw(this: &Echarts, opts: JsValue) -> Result<(), JsValue>;
+
+    // ECharts returns undefined for live instances.
+    #[wasm_bindgen(catch, method, js_name = isDisposed)]
+    fn is_disposed(this: &Echarts) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(catch, method, js_name = getWidth)]
+    fn get_width(this: &Echarts) -> Result<f64, JsValue>;
+
+    #[wasm_bindgen(catch, method, js_name = getHeight)]
+    fn get_height(this: &Echarts) -> Result<f64, JsValue>;
+
+    type ZRender;
+    type Painter;
+
+    #[wasm_bindgen(catch, method, js_name = getZr)]
+    fn get_zr(this: &Echarts) -> Result<ZRender, JsValue>;
+
+    #[wasm_bindgen(catch, method, getter)]
+    fn painter(this: &ZRender) -> Result<Painter, JsValue>;
+
+    #[wasm_bindgen(catch, method, js_name = getType)]
+    fn get_type(this: &Painter) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(catch, method, js_name = getDataURL)]
     fn get_data_url_raw(this: &Echarts, opts: JsValue) -> Result<JsValue, JsValue>;

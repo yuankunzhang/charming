@@ -423,6 +423,35 @@ fn render_into_uses_dom_identity_and_preserves_ownership() {
         let again = renderer.render_into(&first, &make(30))?;
         assert_eq!(JsValue::from(again), JsValue::from(a));
         assert!(js("firstInstance.getOption().series[0].data[0] === 30 && secondInstance.getOption().series[0].data[0] === 20").as_bool().unwrap());
+
+        let clone = js("firstHost.parentNode.appendChild(firstHost.cloneNode(false))")
+            .unchecked_into::<web_sys::Element>();
+        clone.set_id("cloned-chart");
+        let into_clone = renderer.render_into(&clone, &make(40));
+        let by_id = renderer.render("cloned-chart", &make(40));
+        let empty = !clone.has_child_nodes();
+        clone.remove();
+        assert!(matches!(into_clone, Err(EchartsError::WasmError(_))));
+        assert!(matches!(by_id, Err(EchartsError::WasmError(_))));
+        assert!(empty);
+
+        js("firstInstance.getDom = () => { throw new Error('getDom failed'); };");
+        let result = renderer.render_into(&first, &make(40));
+        js("delete firstInstance.getDom;");
+        assert!(
+            matches!(result, Err(EchartsError::WasmError(message)) if message.contains("getDom failed"))
+        );
+        assert!(
+            js(r#"
+            echarts.getInstanceByDom(firstHost) === firstInstance && !firstInstance.isDisposed() &&
+            echarts.getInstanceByDom(secondHost) === secondInstance &&
+            firstInstance.getOption().series[0].data[0] === 30 &&
+            secondInstance.getOption().series[0].data[0] === 20
+        "#)
+            .as_bool()
+            .unwrap()
+        );
+
         js("firstInstance.setOption = () => { throw new Error('existing'); };");
         assert!(matches!(
             renderer.render_into(&first, &make(40)),
@@ -451,6 +480,7 @@ fn render_into_uses_dom_identity_and_preserves_ownership() {
     js(
         "echarts.init = savedInit; echarts.dispose(firstHost); echarts.dispose(secondHost); firstHost.remove(); secondHost.remove(); delete globalThis.firstHost; delete globalThis.secondHost; delete globalThis.firstInstance; delete globalThis.secondInstance; delete globalThis.created; delete globalThis.savedInit; delete globalThis.initCalls;",
     );
+    js("document.getElementById('charming-test-root').remove();");
     result.unwrap();
 }
 
@@ -501,11 +531,39 @@ fn typed_resize_uses_live_instance_and_propagates_failure() {
             .as_bool()
             .unwrap()
     );
+
+    js(r#"
+        globalThis.updatedCalls = 0;
+        globalThis.countUpdate = () => { updatedCalls++; };
+        instance.on('updated', countUpdate);
+    "#);
+    for (options, expected) in [
+        (None, 0.0),
+        (Some(ChartResize::default()), 0.0),
+        (Some(ChartResize::auto()), 0.0),
+        (Some(ChartResize::new(500, 250, false, None)), 1.0),
+        (Some(ChartResize::new(500, 250, true, None)), 0.0),
+    ] {
+        js(
+            "updatedCalls = 0; instance.setOption({title:{text:'resize test'}}, {lazyUpdate:true,silent:true});",
+        );
+        if let Some(options) = options {
+            instance.resize(options).unwrap();
+        } else {
+            js("instance.resize(undefined);");
+        }
+        assert_eq!(js("updatedCalls").as_f64(), Some(expected), "{options:?}");
+    }
+    js(
+        "instance.off('updated', countUpdate); delete globalThis.countUpdate; delete globalThis.updatedCalls;",
+    );
+
     js(
         "globalThis.savedResize = instance.resize; instance.resize = () => { throw new Error('resize failed'); };",
     );
     let result = instance.resize(ChartResize::new(400, 300, false, None));
     js("instance.resize = savedResize; delete globalThis.savedResize; instance.dispose();");
+    js("delete globalThis.instance; document.getElementById('charming-test-root').remove();");
     assert!(matches!(result, Err(EchartsError::WasmError(_))));
 }
 
@@ -609,6 +667,7 @@ async fn live_export_tracks_zoom_and_validates_js_results() {
         "() => undefined",
         "() => 42",
         "() => ''",
+        "() => 'data:,'",
     ] {
         js("globalThis.savedExport = instance.getDataURL;");
         js(&format!("instance.getDataURL = {mock}"));
@@ -634,5 +693,120 @@ async fn live_export_tracks_zoom_and_validates_js_results() {
             .unwrap()
             .starts_with("data:image/svg+xml")
     );
-    js("instance.dispose(); delete globalThis.instance;");
+    instance
+        .resize(ChartResize::new(0, 300, false, None))
+        .unwrap();
+    // ECharts generates fresh SVG CSS identifiers on each export.
+    let observed = js(r#"
+        (() => {
+            const getDataURL = instance.getDataURL;
+            const observed = { calls: 0 };
+            instance.getDataURL = function(options) {
+                observed.calls++;
+                observed.width = this.getWidth();
+                observed.options = options;
+                observed.url = getDataURL.call(this, options);
+                return observed.url;
+            };
+            return observed;
+        })()
+    "#);
+    let options = js("({type:'png'})");
+    let rust_url = instance.get_data_url(options.clone());
+    js(
+        "delete instance.getDataURL; instance.dispose(); delete globalThis.instance; document.getElementById('charming-test-root').remove();",
+    );
+    assert_eq!(value(&observed, "width").as_f64(), Some(0.0));
+    assert_eq!(value(&observed, "calls").as_f64(), Some(1.0));
+    assert_eq!(value(&observed, "options"), options);
+    let rust_url = rust_url.unwrap();
+    assert!(rust_url.starts_with("data:image/svg+xml"));
+    assert_eq!(rust_url, value(&observed, "url").as_string().unwrap());
+}
+
+#[wasm_bindgen_test(async)]
+async fn canvas_export_preserves_title_across_zero_size_and_captures_sync_updates() {
+    setup();
+    let make = |value| {
+        Chart::new()
+            .animation(false)
+            .title(Title::new().text("Export").background_color("#ff0000"))
+            .x_axis(Axis::new().type_(AxisType::Category).data(vec!["A"]))
+            .y_axis(Axis::new().min(0).max(50))
+            .series(
+                Bar::new()
+                    .data(vec![value])
+                    .item_style(ItemStyle::new().color("#00ee00")),
+            )
+    };
+    js("document.getElementById('chart').style.cssText = 'width:400px;height:300px';");
+    let instance = WasmRenderer::new_opt(None, None)
+        .render("chart", &make(10))
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    let options = js("({pixelRatio:1})");
+    let exclude_title = js("({pixelRatio:1,excludeComponents:['title']})");
+    let initial_url = instance.get_data_url(options.clone()).unwrap();
+    let initial = png_pixels(&initial_url).await;
+
+    let zero_sizes = [("width", 400), ("height", 300)].map(|(dimension, size)| {
+        js(&format!("instance.getDom().style.{dimension} = '0px';"));
+        instance.resize(ChartResize::auto()).unwrap();
+        js(r#"
+            globalThis.exportCalls = 0;
+            instance.getDataURL = function(options) {
+                exportCalls++;
+                return Object.getPrototypeOf(this).getDataURL.call(this, options);
+            };
+        "#);
+        let result = instance.get_data_url(exclude_title.clone());
+        let calls = js("exportCalls").as_f64();
+        js("delete instance.getDataURL; delete globalThis.exportCalls;");
+        js(&format!(
+            "instance.getDom().style.{dimension} = '{size}px';"
+        ));
+        instance.resize(ChartResize::default()).unwrap();
+        (
+            dimension,
+            result,
+            calls,
+            instance.get_data_url(options.clone()),
+        )
+    });
+
+    instance.update(&make(40)).unwrap();
+    let updated = instance.get_data_url(options);
+    let [one_pixel, two_pixels] = [1, 2].map(|width| {
+        instance
+            .resize(ChartResize::new(width, 300, false, None))
+            .unwrap();
+        instance.get_data_url(js("({pixelRatio:0.5})"))
+    });
+    js(
+        "instance.dispose(); delete globalThis.instance; document.getElementById('charming-test-root').remove();",
+    );
+
+    let number =
+        |pixels: &JsValue, key: &str| Reflect::get(pixels, &key.into()).unwrap().as_f64().unwrap();
+    assert!(initial_url.starts_with("data:image/png;base64,"));
+    assert!(number(&initial, "red") > 0.0 && number(&initial, "green") > 0.0);
+    for (dimension, result, calls, restored) in zero_sizes {
+        assert!(
+            matches!(result, Err(EchartsError::WasmError(_))),
+            "zero {dimension}"
+        );
+        assert_eq!(calls, Some(0.0), "getDataURL called at zero {dimension}");
+        let restored = restored.unwrap();
+        assert!(restored.starts_with("data:image/png;base64,"));
+        let pixels = png_pixels(&restored).await;
+        assert!(number(&pixels, "red") > 0.0 && number(&pixels, "green") > 0.0);
+    }
+    let updated = png_pixels(&updated.unwrap()).await;
+    assert!(number(&updated, "green") > number(&initial, "green"));
+    assert!(matches!(one_pixel, Err(EchartsError::WasmError(_))));
+    let scaled = two_pixels.unwrap();
+    assert!(scaled.starts_with("data:image/png;base64,"));
+    let pixels = png_pixels(&scaled).await;
+    assert_eq!(number(&pixels, "width"), 1.0);
+    assert_eq!(number(&pixels, "height"), 150.0);
 }

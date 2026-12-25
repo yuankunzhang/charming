@@ -30,8 +30,8 @@ there is no legacy reader. Dataset sources must precede transforms.
 `Chart` no longer implements `Display`. Replace `chart.to_string()` with
 `chart.to_javascript()?` to export an expression that creates runtime ECharts
 options, or use Serde for JSON. HTML and SSR use that same expression.
-`instance.update(&chart)` returns `Result<(), EchartsError>`;
-handle it as you would `render`.
+In 0.7, `WasmRenderer::update(&instance, &chart)` returns
+`Result<(), EchartsError>`. In 0.8, call `instance.update(&chart)`.
 
 Only supply trusted JavaScript source. HTML requires inline scripts to be
 allowed. HTML extension/theme registration also uses `eval`; exported option
@@ -59,13 +59,24 @@ an existing browser chart; use its methods to update, resize, interact with or
 export that chart. `Chart` remains the serializable chart configuration.
 
 ```rust,ignore
+let chart = chart.animation(false);
+let updated_chart = updated_chart.animation(false);
 let instance = WasmRenderer::new(400, 300).render_into(&element, &chart)?;
 instance.update(&updated_chart)?;
 let data_url = instance.get_data_url(wasm_bindgen::JsValue::UNDEFINED)?;
 ```
 
+With animation enabled, subscribe with `instance.on("finished", callback)`
+before calling `update` to export the final frame. After the event, call
+`instance.off("finished", callback)` with the same function. Retain any Rust
+`Closure` until it is unbound.
+
 `render_into` accepts a mounted `web_sys::Element` without assigning an ID.
 `render(id, chart)` remains available and shares the same initialization path.
+Both reuse the element's existing instance and merge the new chart options.
+Initial dimensions, theme, locale and painter (Canvas or SVG) apply when
+creating an instance. If ECharts reports an instance attached to a different
+element, rendering returns `WasmError` before applying the options.
 
 | 0.7 API | 0.8 API |
 | --- | --- |
@@ -81,18 +92,29 @@ let data_url = instance.get_data_url(wasm_bindgen::JsValue::UNDEFINED)?;
 | `WasmRenderer::resize_chart(&instance, size)` | `instance.resize(size)?` |
 | `instance.resize(raw_js_options)` | `instance.resize(ChartResize::new(width, height, silent, animation))?` |
 | `instance.resize(JsValue::UNDEFINED)` | `instance.resize(ChartResize::default())?` |
+| `ChartResize { width, height, silent, animation }` | `ChartResize::new(width, height, silent, animation)` or a struct literal with optional fields |
+| New in 0.8 | `renderer.render_into(&element, &chart)?` and `instance.get_data_url(options)?` |
 
-The raw resize binding is no longer public; the typed resize returns a
-`Result`, including synchronous JS errors. `ChartResize::default()` retains
-the current sizing mode (fixed pixels or automatic); `ChartResize::auto()`
-explicitly switches to the container size. Each dimension can also be changed
-independently with `ResizeDimension::Pixels` or `ResizeDimension::Auto`.
-The `width` and `height` fields are now optional `ResizeDimension` values.
-`get_data_url` accepts ECharts JS
-options or `JsValue::UNDEFINED` and returns the live painter's image data URL;
-it does not rerender a saved `Chart` or convert SVG into PNG. Extension
-registration stays on `WasmRenderer`. Existing callback lifetime obligations
-remain unchanged. Explicit public disposal is tracked separately in [#217](https://github.com/yuankunzhang/charming/pull/217).
+Typed `resize` returns a `Result` for serialization and synchronous JS errors.
+`ChartResize::default()` keeps the current sizing mode (fixed pixels or
+automatic). `ChartResize::auto()` switches both dimensions to the container
+size. In a struct literal, use `Some(ResizeDimension::Pixels(n))` for a fixed
+dimension, `Some(ResizeDimension::Auto)` for the container dimension, or
+`None` to keep that dimension's current sizing mode. Set `silent` to
+`Some(true)` to suppress events or `Some(false)` to allow them. `None` omits
+`silent` and inherits the event setting of a pending update, as do
+`ChartResize::default()` and `ChartResize::auto()`. `ChartResize::new` still
+accepts a `bool` and sets it explicitly.
+
+`get_data_url` accepts ECharts JS options or `JsValue::UNDEFINED` and exports
+the live painter's image, including the current interaction state. A
+zero-width or zero-height Canvas returns `WasmError` before export, and an
+empty Canvas data URL (`data:,`) also returns `WasmError`. SVG uses ECharts'
+SVG export behavior, including at zero width. In ECharts 6.1.0, other export
+exceptions can leave components named in `excludeComponents` hidden.
+
+Register extensions through `WasmRenderer`. Explicit public disposal is
+tracked in [#217](https://github.com/yuankunzhang/charming/pull/217).
 
 ## Themes
 
