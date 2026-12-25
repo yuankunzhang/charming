@@ -1,6 +1,11 @@
+use super::ProgressiveChunkMode;
 use crate::{
-    datatype::{DataFrame, DataPoint},
-    element::{ColorBy, CoordinateSystem, ItemStyle, Tooltip},
+    datatype::{CompositeValue, DataFrame, DataPoint, Dimension, StringOrNumber},
+    element::{
+        AnimationTime, Blur, ColorBy, CoordinateSystem, CoordinateSystemUsage, DimensionEncode,
+        Emphasis, ItemStyle, MarkArea, MarkLine, MarkPoint, Select, SelectedMode, Tooltip,
+        UniversalTransition,
+    },
 };
 use charming_macros::CharmingSetters;
 use serde::{Deserialize, Serialize};
@@ -23,10 +28,38 @@ pub struct Candlestick {
     id: Option<String>,
     name: Option<String>,
     item_style: Option<ItemStyle>,
-    coordiate_system: Option<CoordinateSystem>,
+    coordinate_system: Option<CoordinateSystem>,
+    coordinate_system_usage: Option<CoordinateSystemUsage>,
+    coord: Option<CompositeValue>,
     color_by: Option<ColorBy>,
     legend_hover_link: Option<bool>,
     tooltip: Option<Tooltip>,
+    bar_width: Option<StringOrNumber>,
+    bar_min_width: Option<StringOrNumber>,
+    bar_max_width: Option<StringOrNumber>,
+    emphasis: Option<Emphasis>,
+    blur: Option<Blur>,
+    select: Option<Select>,
+    selected_mode: Option<SelectedMode>,
+    large: Option<bool>,
+    large_threshold: Option<f64>,
+    progressive: Option<f64>,
+    progressive_threshold: Option<f64>,
+    progressive_chunk_mode: Option<ProgressiveChunkMode>,
+    dimensions: Option<Vec<Dimension>>,
+    encode: Option<DimensionEncode>,
+    data_group_id: Option<String>,
+    mark_point: Option<MarkPoint>,
+    mark_line: Option<MarkLine>,
+    mark_area: Option<MarkArea>,
+    clip: Option<bool>,
+    zlevel: Option<f64>,
+    z: Option<f64>,
+    silent: Option<bool>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<String>,
+    animation_delay: Option<AnimationTime>,
+    universal_transition: Option<UniversalTransition>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     data: DataFrame,
 }

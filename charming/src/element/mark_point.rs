@@ -1,7 +1,7 @@
 use charming_macros::CharmingSetters;
 use serde::{Deserialize, Serialize};
 
-use crate::element::{ItemStyle, Label, Symbol, SymbolSize};
+use crate::element::{AnimationTime, Easing, ItemStyle, Label, Symbol, SymbolRotate, SymbolSize};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, PartialOrd, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +66,17 @@ pub struct MarkPoint {
     data: Vec<MarkPointData>,
     symbol: Option<Symbol>,
     symbol_size: Option<SymbolSize>,
+    symbol_rotate: Option<SymbolRotate>,
+    symbol_keep_aspect: Option<bool>,
+    silent: Option<bool>,
+    animation: Option<bool>,
+    animation_threshold: Option<f64>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<Easing>,
+    animation_delay: Option<AnimationTime>,
+    animation_duration_update: Option<AnimationTime>,
+    animation_easing_update: Option<Easing>,
+    animation_delay_update: Option<AnimationTime>,
     label: Option<Label>,
     item_style: Option<ItemStyle>,
 }
