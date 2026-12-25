@@ -4,7 +4,7 @@ mod tests {
         Chart,
         component::{Axis, Title},
         element::AxisType,
-        series::Line,
+        series::{Line, Pie},
     };
 
     #[test]
@@ -91,5 +91,28 @@ mod tests {
             result.is_err(),
             "Expected an error for incomplete data, but deserialization succeeded"
         );
+    }
+
+    #[test]
+    fn test_deserialize_pie_pad_angle() {
+        let chart = Chart::new().series(Pie::new().pad_angle(2.5));
+        let json = serde_json::to_value(&chart).unwrap();
+        assert_eq!(json["series"][0]["padAngle"], 2.5);
+        assert!(json["series"][0].get("pad_angle").is_none());
+        assert_eq!(serde_json::from_value::<Chart>(json).unwrap(), chart);
+
+        let json = serde_json::to_value(Chart::new().series(Pie::new().pad_angle(0.0))).unwrap();
+        assert_eq!(json["series"][0]["padAngle"], 0.0);
+
+        let mut json = serde_json::to_value(Chart::new().series(Pie::new())).unwrap();
+        assert!(json["series"][0].get("padAngle").is_none());
+
+        json["series"][0]["padAngle"] = serde_json::Value::Null;
+        let chart = serde_json::from_value::<Chart>(json).unwrap();
+        let mut json = serde_json::to_value(chart).unwrap();
+        assert!(json["series"][0].get("padAngle").is_none());
+
+        json["series"][0]["padAngle"] = serde_json::Value::String("2.5".to_owned());
+        assert!(serde_json::from_value::<Chart>(json).is_err());
     }
 }
