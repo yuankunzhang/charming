@@ -30,7 +30,7 @@ there is no legacy reader. Dataset sources must precede transforms.
 `Chart` no longer implements `Display`. Replace `chart.to_string()` with
 `chart.to_javascript()?` to export an expression that creates runtime ECharts
 options, or use Serde for JSON. HTML and SSR use that same expression.
-`WasmRenderer::update(&instance, &chart)` now returns `Result<(), EchartsError>`;
+`instance.update(&chart)` returns `Result<(), EchartsError>`;
 handle it as you would `render`.
 
 Only supply trusted JavaScript source. HTML requires inline scripts to be
@@ -51,6 +51,48 @@ named Custom renderers, new chart/layout options, resource registration and
 browser instance methods. The DataZoom and callback integration from
 [#221](https://github.com/yuankunzhang/charming/pull/221) remains part of this
 foundation, with PanagiotisS and Yuankun's contribution credits preserved.
+
+## WASM instance API (0.8 migration)
+
+`WasmRenderer` configures rendering. The returned `Echarts` handle represents
+an existing browser chart; use its methods to update, resize, interact with or
+export that chart. `Chart` remains the serializable chart configuration.
+
+```rust,ignore
+let instance = WasmRenderer::new(400, 300).render_into(&element, &chart)?;
+instance.update(&updated_chart)?;
+let data_url = instance.get_data_url(wasm_bindgen::JsValue::UNDEFINED)?;
+```
+
+`render_into` accepts a mounted `web_sys::Element` without assigning an ID.
+`render(id, chart)` remains available and shares the same initialization path.
+
+| 0.7 API | 0.8 API |
+| --- | --- |
+| `WasmRenderer::update(&instance, &chart)` | `instance.update(&chart)` |
+| `WasmRenderer::replace(&instance, &chart)` | `instance.replace(&chart)` |
+| `WasmRenderer::set_theme(&instance, theme, silent)` | `instance.set_theme(theme, silent)` |
+| `WasmRenderer::convert_to_layout(&instance, finder, value, options)` | `instance.convert_to_layout(finder, value, options)` |
+| `WasmRenderer::convert_to_pixel(&instance, finder, value, options)` | `instance.convert_to_pixel(finder, value, options)` |
+| `WasmRenderer::convert_from_pixel(&instance, finder, value, options)` | `instance.convert_from_pixel(finder, value, options)` |
+| `WasmRenderer::dispatch_action(&instance, payload)` | `instance.dispatch_action(payload)` |
+| `WasmRenderer::on(&instance, event, function)` | `instance.on(event, function)` |
+| `WasmRenderer::off(&instance, event, function)` | `instance.off(event, function)` |
+| `WasmRenderer::resize_chart(&instance, size)` | `instance.resize(size)?` |
+| `instance.resize(raw_js_options)` | `instance.resize(ChartResize::new(width, height, silent, animation))?` |
+| `instance.resize(JsValue::UNDEFINED)` | `instance.resize(ChartResize::default())?` |
+
+The raw resize binding is no longer public; the typed resize returns a
+`Result`, including synchronous JS errors. `ChartResize::default()` retains
+the current sizing mode (fixed pixels or automatic); `ChartResize::auto()`
+explicitly switches to the container size. Each dimension can also be changed
+independently with `ResizeDimension::Pixels` or `ResizeDimension::Auto`.
+The `width` and `height` fields are now optional `ResizeDimension` values.
+`get_data_url` accepts ECharts JS
+options or `JsValue::UNDEFINED` and returns the live painter's image data URL;
+it does not rerender a saved `Chart` or convert SVG into PNG. Extension
+registration stays on `WasmRenderer`. Existing callback lifetime obligations
+remain unchanged. Explicit public disposal is tracked separately in [#217](https://github.com/yuankunzhang/charming/pull/217).
 
 ## Themes
 

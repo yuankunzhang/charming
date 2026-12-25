@@ -10,6 +10,7 @@ use serde_wasm_bindgen::to_value;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::*;
 
+/// Configuration for rendering a chart into a browser container.
 pub struct WasmRenderer {
     theme: Theme,
     width: Option<u32>,
@@ -55,23 +56,44 @@ impl WasmRenderer {
             .map_err(wasm_error)
     }
 
+    /// Render into the element with this ID in the current document.
     pub fn render(&self, id: &str, chart: &Chart) -> Result<Echarts, EchartsError> {
+        self.render_with(chart, || {
+            let window = web_sys::window().ok_or(EchartsError::WasmError(
+                "no `window` object found".to_string(),
+            ))?;
+            let document = window.document().ok_or(EchartsError::WasmError(
+                "no `document` object found".to_string(),
+            ))?;
+            document
+                .get_element_by_id(id)
+                .ok_or(EchartsError::WasmError(format!(
+                    "no element with id `{id}` found",
+                )))
+        })
+    }
+
+    /// Render into an existing HTML chart container without assigning an ID.
+    /// Reuses the existing ECharts instance on that element, as [`Self::render`] does.
+    pub fn render_into(
+        &self,
+        element: &web_sys::Element,
+        chart: &Chart,
+    ) -> Result<Echarts, EchartsError> {
+        self.render_with(chart, || Ok(element.clone()))
+    }
+
+    fn render_with(
+        &self,
+        chart: &Chart,
+        resolve: impl FnOnce() -> Result<web_sys::Element, EchartsError>,
+    ) -> Result<Echarts, EchartsError> {
         let option = prepare(chart)?;
         let (theme, source) = self.theme.to_str();
         if !source.is_empty() {
             Self::register_extension(source)?;
         }
-        let window = web_sys::window().ok_or(EchartsError::WasmError(
-            "no `window` object found".to_string(),
-        ))?;
-        let document = window.document().ok_or(EchartsError::WasmError(
-            "no `document` object found".to_string(),
-        ))?;
-        let element = document
-            .get_element_by_id(id)
-            .ok_or(EchartsError::WasmError(format!(
-                "no element with id `{id}` found",
-            )))?;
+        let element = resolve()?;
         let is_new = get_instance_by_dom(&element)
             .map_err(wasm_error)?
             .is_undefined();
@@ -99,98 +121,100 @@ impl WasmRenderer {
 
         Ok(echarts)
     }
+}
 
-    /// Resizes a chart with options specified in [`ChartResize`]
-    pub fn resize_chart(echarts: &Echarts, chart_size: ChartResize) {
-        echarts
-            .resize(to_value(&chart_size).expect("could not convert resize options to `JsValue`"));
+impl Echarts {
+    /// Resize this live chart, returning synchronous serialization or JavaScript errors.
+    pub fn resize(&self, chart_size: ChartResize) -> Result<(), EchartsError> {
+        let options =
+            to_value(&chart_size).map_err(|error| EchartsError::WasmError(error.to_string()))?;
+        self.resize_raw(options).map_err(wasm_error)
+    }
+
+    /// Export the current rendered chart with ECharts options (or `JsValue::UNDEFINED`).
+    /// The live painter determines the returned image format.
+    pub fn get_data_url(&self, options: JsValue) -> Result<String, EchartsError> {
+        self.get_data_url_raw(options)
+            .map_err(wasm_error)?
+            .as_string()
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| {
+                EchartsError::WasmError("getDataURL did not return a nonempty string".to_owned())
+            })
     }
 
     /// Prepare all source before applying options. Synchronous failures return `WasmError`.
     /// Existing instances are retained on failure; updates do not promise rollback.
     /// Later interaction callback errors are handled by the JavaScript runtime.
-    pub fn update(echarts: &Echarts, chart: &Chart) -> Result<(), EchartsError> {
-        echarts.set_option(prepare(chart)?).map_err(wasm_error)
+    pub fn update(&self, chart: &Chart) -> Result<(), EchartsError> {
+        self.set_option(prepare(chart)?).map_err(wasm_error)
     }
 
     /// Replace all options. Call this with the complete current chart before changing theme.
-    pub fn replace(echarts: &Echarts, chart: &Chart) -> Result<(), EchartsError> {
+    pub fn replace(&self, chart: &Chart) -> Result<(), EchartsError> {
         let options = js_sys::Object::new();
         js_sys::Reflect::set(&options, &"notMerge".into(), &true.into()).map_err(wasm_error)?;
-        echarts
-            .set_option_with_options(prepare(chart)?, options.into())
+        self.set_option_with_options(prepare(chart)?, options.into())
             .map_err(wasm_error)
     }
 
     /// Change theme after [`Self::replace`]; merge-only updates may not survive a theme change.
-    pub fn set_theme(echarts: &Echarts, theme: Theme, silent: bool) -> Result<(), EchartsError> {
+    pub fn set_theme(&self, theme: Theme, silent: bool) -> Result<(), EchartsError> {
         let (name, source) = theme.to_str();
         if !source.is_empty() {
-            Self::register_extension(source)?;
+            WasmRenderer::register_extension(source)?;
         }
         let options = js_sys::Object::new();
         js_sys::Reflect::set(&options, &"silent".into(), &silent.into()).map_err(wasm_error)?;
-        echarts
-            .change_theme(
-                if name.is_empty() { "default" } else { name },
-                options.into(),
-            )
-            .map_err(wasm_error)
+        self.change_theme(
+            if name.is_empty() { "default" } else { name },
+            options.into(),
+        )
+        .map_err(wasm_error)
     }
 
     pub fn convert_to_layout(
-        echarts: &Echarts,
+        &self,
         finder: JsValue,
         value: JsValue,
         options: Option<JsValue>,
     ) -> Result<JsValue, EchartsError> {
-        echarts
-            .to_layout(finder, value, options.unwrap_or(JsValue::UNDEFINED))
+        self.to_layout(finder, value, options.unwrap_or(JsValue::UNDEFINED))
             .map_err(wasm_error)
     }
 
     pub fn convert_to_pixel(
-        echarts: &Echarts,
+        &self,
         finder: JsValue,
         value: JsValue,
         options: Option<JsValue>,
     ) -> Result<JsValue, EchartsError> {
-        echarts
-            .to_pixel(finder, value, options.unwrap_or(JsValue::UNDEFINED))
+        self.to_pixel(finder, value, options.unwrap_or(JsValue::UNDEFINED))
             .map_err(wasm_error)
     }
 
     pub fn convert_from_pixel(
-        echarts: &Echarts,
+        &self,
         finder: JsValue,
         value: JsValue,
         options: Option<JsValue>,
     ) -> Result<JsValue, EchartsError> {
-        echarts
-            .from_pixel(finder, value, options.unwrap_or(JsValue::UNDEFINED))
+        self.from_pixel(finder, value, options.unwrap_or(JsValue::UNDEFINED))
             .map_err(wasm_error)
     }
 
-    pub fn dispatch_action(echarts: &Echarts, payload: JsValue) -> Result<(), EchartsError> {
-        echarts.action(payload).map_err(wasm_error)
+    pub fn dispatch_action(&self, payload: JsValue) -> Result<(), EchartsError> {
+        self.action(payload).map_err(wasm_error)
     }
 
     /// The caller must retain the function (and its Rust Closure) until it is unbound.
-    pub fn on(
-        echarts: &Echarts,
-        event: &str,
-        handler: &js_sys::Function,
-    ) -> Result<(), EchartsError> {
-        echarts.bind_event(event, handler).map_err(wasm_error)
+    pub fn on(&self, event: &str, handler: &js_sys::Function) -> Result<(), EchartsError> {
+        self.bind_event(event, handler).map_err(wasm_error)
     }
 
     /// Unbind the same function previously passed to [`Self::on`].
-    pub fn off(
-        echarts: &Echarts,
-        event: &str,
-        handler: &js_sys::Function,
-    ) -> Result<(), EchartsError> {
-        echarts.unbind_event(event, handler).map_err(wasm_error)
+    pub fn off(&self, event: &str, handler: &js_sys::Function) -> Result<(), EchartsError> {
+        self.unbind_event(event, handler).map_err(wasm_error)
     }
 }
 
@@ -211,23 +235,44 @@ struct ChartInit<'a> {
     renderer: &'a str,
 }
 
+/// A fixed pixel dimension or the current container dimension.
 #[derive(Clone, Debug, Serialize, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum ResizeDimension {
+    Auto,
+    #[serde(untagged)]
+    Pixels(u32),
+}
+
+#[derive(Clone, Debug, Default, Serialize, Copy)]
 pub struct ChartResize {
-    /// New width in px
-    pub width: u32,
-    /// New height in px
-    pub height: u32,
-    /// If true, emits events on resize
+    /// New width; omit to keep the current sizing mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<ResizeDimension>,
+    /// New height; omit to keep the current sizing mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<ResizeDimension>,
+    /// Suppress events on resize if true.
     pub silent: bool,
-    /// Resize animation options
+    /// Resize animation options.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub animation: Option<Animation>,
 }
 
 impl ChartResize {
+    /// Switch both dimensions to the container size.
+    pub fn auto() -> Self {
+        Self {
+            width: Some(ResizeDimension::Auto),
+            height: Some(ResizeDimension::Auto),
+            ..Self::default()
+        }
+    }
+
     pub fn new(width: u32, height: u32, silent: bool, animation: Option<Animation>) -> Self {
         Self {
-            width,
-            height,
+            width: Some(ResizeDimension::Pixels(width)),
+            height: Some(ResizeDimension::Pixels(height)),
             silent,
             animation,
         }
@@ -323,6 +368,9 @@ extern "C" {
     #[wasm_bindgen(catch, method)]
     fn dispose(this: &Echarts) -> Result<(), JsValue>;
 
-    #[wasm_bindgen(method, js_name = "resize")]
-    pub fn resize(this: &Echarts, opts: JsValue);
+    #[wasm_bindgen(catch, method, js_name = resize)]
+    fn resize_raw(this: &Echarts, opts: JsValue) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(catch, method, js_name = getDataURL)]
+    fn get_data_url_raw(this: &Echarts, opts: JsValue) -> Result<JsValue, JsValue>;
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Breaking WASM API: move live chart operations from `WasmRenderer` onto
+  `Echarts`. Replace both resize entry points with fallible typed `resize`.
+- Render directly into a caller-provided DOM element without requiring an ID.
+- Export the live chart as a data URL using ECharts options. See the
+  [WASM migration table](README.md#wasm-instance-api-08-migration).
+
 ## 0.7.0
 
 - Raise the minimum supported Rust version from 1.85 to 1.98.1.

@@ -1,8 +1,11 @@
 #![cfg(all(target_arch = "wasm32", feature = "wasm"))]
 
 use charming::{
-    Chart, EchartsError, WasmRenderer,
-    component::{Axis, DataZoom, DataZoomType, Grid, Legend, RangeMode, Title},
+    Chart, ChartResize, EchartsError, ResizeDimension, WasmRenderer,
+    component::{
+        Axis, DataZoom, DataZoomType, Feature, Grid, Legend, RangeMode, SaveAsImage,
+        SaveAsImageType, Title, Toolbox,
+    },
     datatype::{Dataset, Source, Transform},
     element::{
         AnimationTime, AreaStyle, AxisLabel, AxisType, Color, DataBackground, Formatter, ItemStyle,
@@ -10,9 +13,9 @@ use charming::{
     },
     series::{Bar, Custom, Line},
 };
-use js_sys::{Reflect, eval};
+use js_sys::{Promise, Reflect, eval, futures::JsFuture};
 use std::collections::HashMap;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -192,9 +195,9 @@ fn preparation_errors_and_instance_ownership() {
         "globalThis.setCalls = 0; instance.setOption = function() { globalThis.setCalls++; throw new Error('setOption failed'); };",
     );
     let invalid = Chart::new().tooltip(Tooltip::new().formatter(JsFunction::from("42")));
-    assert!(WasmRenderer::update(&instance, &invalid).is_err());
+    assert!(instance.update(&invalid).is_err());
     assert_eq!(js("setCalls").as_f64(), Some(0.0));
-    assert!(WasmRenderer::update(&instance, &Chart::new()).is_err());
+    assert!(instance.update(&Chart::new()).is_err());
     assert!(renderer.render("chart", &Chart::new()).is_err());
     assert!(js("echarts.getInstanceByDom(document.getElementById('chart')) === instance && !instance.isDisposed()").as_bool().unwrap());
     js(
@@ -224,7 +227,7 @@ fn repeated_render_and_update_use_current_source() {
             .as_deref(),
         Some("first")
     );
-    WasmRenderer::update(&instance, &make("return 'second';")).unwrap();
+    instance.update(&make("return 'second';")).unwrap();
     assert_eq!(
         js("instance.getOption().tooltip[0].formatter()")
             .as_string()
@@ -343,7 +346,8 @@ fn color_rich_axis_and_data_zoom_execute_after_readback() {
             "#,
             )?;
             if let Some(instance) = &instance {
-                WasmRenderer::update(instance, &updated)
+                instance
+                    .update(&updated)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
             } else {
                 let option = eval(&updated.to_javascript().unwrap())?;
@@ -381,4 +385,254 @@ fn color_rich_axis_and_data_zoom_execute_after_readback() {
         "#);
         result.unwrap();
     }
+}
+
+#[wasm_bindgen_test]
+fn render_into_uses_dom_identity_and_preserves_ownership() {
+    setup();
+    js(r#"globalThis.firstHost = document.createElement('div');
+        globalThis.secondHost = document.createElement('div');
+        for (const host of [firstHost, secondHost]) {
+            host.style.cssText = 'width:400px;height:300px';
+            document.getElementById('charming-test-root').appendChild(host);
+        }
+        globalThis.savedInit = echarts.init; globalThis.created = null;
+        globalThis.initCalls = 0;
+        echarts.init = function(...args) { initCalls++; return savedInit(...args); };
+    "#);
+    let result = (|| -> Result<(), EchartsError> {
+        let first = js("firstHost").unchecked_into::<web_sys::Element>();
+        let second = js("secondHost").unchecked_into::<web_sys::Element>();
+        let renderer = WasmRenderer::new_opt(None, None);
+        let make = |n| {
+            Chart::new()
+                .animation(false)
+                .x_axis(Axis::new().type_(AxisType::Category).data(vec!["A"]))
+                .y_axis(Axis::new())
+                .series(Bar::new().data(vec![n]))
+        };
+        let invalid = Chart::new().tooltip(Tooltip::new().formatter(JsFunction::from("42")));
+        assert!(renderer.render_into(&first, &invalid).is_err());
+        assert_eq!(js("initCalls").as_f64(), Some(0.0));
+        let a = renderer.render_into(&first, &make(10))?;
+        let b = renderer.render_into(&second, &make(20))?;
+        Reflect::set(&js_sys::global(), &"firstInstance".into(), a.as_ref()).unwrap();
+        Reflect::set(&js_sys::global(), &"secondInstance".into(), b.as_ref()).unwrap();
+        assert_eq!(js("initCalls").as_f64(), Some(2.0));
+        assert!(js("!firstHost.hasAttribute('id') && !secondHost.hasAttribute('id') && echarts.getInstanceByDom(firstHost) === firstInstance && echarts.getInstanceByDom(secondHost) === secondInstance && firstInstance !== secondInstance && firstInstance.getOption().series[0].data[0] === 10 && secondInstance.getOption().series[0].data[0] === 20").as_bool().unwrap());
+        let again = renderer.render_into(&first, &make(30))?;
+        assert_eq!(JsValue::from(again), JsValue::from(a));
+        assert!(js("firstInstance.getOption().series[0].data[0] === 30 && secondInstance.getOption().series[0].data[0] === 20").as_bool().unwrap());
+        js("firstInstance.setOption = () => { throw new Error('existing'); };");
+        assert!(matches!(
+            renderer.render_into(&first, &make(40)),
+            Err(EchartsError::WasmError(_))
+        ));
+        assert!(js("echarts.getInstanceByDom(firstHost) === firstInstance && !firstInstance.isDisposed()").as_bool().unwrap());
+        js(
+            "firstInstance.dispose(); echarts.init = function(...args) { const c = savedInit(...args); globalThis.created = c; c.setOption = () => { throw new Error('new'); }; return c; };",
+        );
+        assert!(matches!(
+            renderer.render_into(&first, &make(40)),
+            Err(EchartsError::WasmError(_))
+        ));
+        assert!(js("created.isDisposed() && echarts.getInstanceByDom(firstHost) === undefined && echarts.getInstanceByDom(secondHost) === secondInstance").as_bool().unwrap());
+        js("echarts.init = () => { throw new Error('init'); };");
+        assert!(matches!(
+            renderer.render_into(&first, &make(40)),
+            Err(EchartsError::WasmError(_))
+        ));
+        js("echarts.init = savedInit;");
+        assert!(
+            matches!(renderer.render("does-not-exist", &make(1)), Err(EchartsError::WasmError(message)) if message.contains("no element with id"))
+        );
+        Ok(())
+    })();
+    js(
+        "echarts.init = savedInit; echarts.dispose(firstHost); echarts.dispose(secondHost); firstHost.remove(); secondHost.remove(); delete globalThis.firstHost; delete globalThis.secondHost; delete globalThis.firstInstance; delete globalThis.secondInstance; delete globalThis.created; delete globalThis.savedInit; delete globalThis.initCalls;",
+    );
+    result.unwrap();
+}
+
+#[wasm_bindgen_test]
+fn typed_resize_uses_live_instance_and_propagates_failure() {
+    setup();
+    let instance = WasmRenderer::new(400, 300)
+        .render("chart", &Chart::new())
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    instance
+        .resize(ChartResize::new(640, 360, false, None))
+        .unwrap();
+    assert!(
+        js("instance.getWidth()===640 && instance.getHeight()===360")
+            .as_bool()
+            .unwrap()
+    );
+    // Omitting dimensions preserves the engine's current sizing mode.
+    js("document.getElementById('chart').style.cssText = 'width:480px;height:240px';");
+    instance.resize(ChartResize::default()).unwrap();
+    assert!(
+        js("instance.getWidth()===640 && instance.getHeight()===360")
+            .as_bool()
+            .unwrap()
+    );
+    instance
+        .resize(ChartResize {
+            width: Some(ResizeDimension::Auto),
+            ..ChartResize::default()
+        })
+        .unwrap();
+    assert!(
+        js("instance.getWidth()===480 && instance.getHeight()===360")
+            .as_bool()
+            .unwrap()
+    );
+    instance.resize(ChartResize::auto()).unwrap();
+    assert!(
+        js("instance.getWidth()===480 && instance.getHeight()===240")
+            .as_bool()
+            .unwrap()
+    );
+    js("document.getElementById('chart').style.cssText = 'width:500px;height:250px';");
+    instance.resize(ChartResize::default()).unwrap();
+    assert!(
+        js("instance.getWidth()===500 && instance.getHeight()===250")
+            .as_bool()
+            .unwrap()
+    );
+    js(
+        "globalThis.savedResize = instance.resize; instance.resize = () => { throw new Error('resize failed'); };",
+    );
+    let result = instance.resize(ChartResize::new(400, 300, false, None));
+    js("instance.resize = savedResize; delete globalThis.savedResize; instance.dispose();");
+    assert!(matches!(result, Err(EchartsError::WasmError(_))));
+}
+
+async fn png_pixels(data_url: &str) -> JsValue {
+    Reflect::set(
+        &js_sys::global(),
+        &"exportedUrl".into(),
+        &JsValue::from_str(data_url),
+    )
+    .unwrap();
+    let result = JsFuture::from(js(r#"new Promise((resolve,reject) => {
+        const img = new Image(); img.onerror = () => reject(new Error('PNG decode failed'));
+        img.onload = () => { const canvas = document.createElement('canvas');
+            canvas.width = img.width; canvas.height = img.height;
+            const ctx = canvas.getContext('2d'); ctx.drawImage(img,0,0);
+            const p = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+            let red=0, green=0; for(let i=0;i<p.length;i+=4) {
+                if (p[i]>220 && p[i+1]<40 && p[i+2]<40 && p[i+3]===255) red++;
+                if (p[i]<40 && p[i+1]>180 && p[i+2]<40 && p[i+3]===255) green++;
+            }
+            resolve({width:img.width,height:img.height,red,green,background:[...p.slice(0,4)].join(',')});
+        }; img.src = exportedUrl;
+    })"#).unchecked_into::<Promise>()).await.unwrap();
+    let _ = js("delete globalThis.exportedUrl");
+    result
+}
+
+#[wasm_bindgen_test(async)]
+async fn live_export_tracks_zoom_and_validates_js_results() {
+    setup();
+    let chart = Chart::new()
+        .animation(false)
+        .grid(Grid::new().bottom(70))
+        .x_axis(
+            Axis::new()
+                .type_(AxisType::Category)
+                .data(vec!["A", "B", "C"]),
+        )
+        .y_axis(Axis::new())
+        .series(
+            Bar::new()
+                .data(vec![10, 20, 30])
+                .item_style(
+                    ItemStyle::new().color(Color::Function(JsFunction::new_with_args(
+                        "p",
+                        "return p.dataIndex === 0 ? '#ff0000' : '#00ee00';",
+                    ))),
+                ),
+        )
+        .data_zoom(
+            DataZoom::new()
+                .type_(DataZoomType::Inside)
+                .x_axis_index(0)
+                .start(0)
+                .end(100),
+        );
+    let renderer = WasmRenderer::new(400, 300);
+    let instance = renderer.render("chart", &chart).unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    let options = || js("({type:'png',pixelRatio:2,backgroundColor:'#0E0E0E'})");
+    let before = instance.get_data_url(options()).unwrap();
+    assert!(before.starts_with("data:image/png;base64,"));
+    let before_pixels = png_pixels(&before).await;
+    let value = |object: &JsValue, key: &str| Reflect::get(object, &key.into()).unwrap();
+    assert_eq!(value(&before_pixels, "width").as_f64(), Some(800.0));
+    assert_eq!(value(&before_pixels, "height").as_f64(), Some(600.0));
+    assert_eq!(
+        value(&before_pixels, "background").as_string().as_deref(),
+        Some("14,14,14,255")
+    );
+    assert!(value(&before_pixels, "red").as_f64().unwrap() > 100.0);
+    instance
+        .dispatch_action(js("({type:'dataZoom',dataZoomIndex:0,start:50,end:100})"))
+        .unwrap();
+    assert!(js("instance.getModel().getSeriesByIndex(0).getData().count() === 2 && instance.getModel().getSeriesByIndex(0).getData().getName(0) === 'B'").as_bool().unwrap());
+    let after = instance.get_data_url(options()).unwrap();
+    assert_ne!(before, after);
+    assert_eq!(
+        after,
+        js("instance.getDataURL({type:'png',pixelRatio:2,backgroundColor:'#0E0E0E'})")
+            .as_string()
+            .unwrap()
+    );
+    let pixels = png_pixels(&after).await;
+    assert_eq!(value(&pixels, "red").as_f64(), Some(0.0));
+    assert!(value(&pixels, "green").as_f64().unwrap() > 100.0);
+    assert_eq!(value(&pixels, "width").as_f64(), Some(800.0));
+    assert_eq!(value(&pixels, "height").as_f64(), Some(600.0));
+    assert_eq!(
+        value(&pixels, "background").as_string().as_deref(),
+        Some("14,14,14,255")
+    );
+    assert!(
+        instance
+            .get_data_url(JsValue::UNDEFINED)
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    for mock in [
+        "() => { throw new Error('export'); }",
+        "() => undefined",
+        "() => 42",
+        "() => ''",
+    ] {
+        js("globalThis.savedExport = instance.getDataURL;");
+        js(&format!("instance.getDataURL = {mock}"));
+        let outcome = instance.get_data_url(options());
+        js("instance.getDataURL = savedExport; delete globalThis.savedExport;");
+        assert!(matches!(outcome, Err(EchartsError::WasmError(_))));
+    }
+    js("instance.dispose();");
+    assert!(matches!(
+        instance.get_data_url(options()),
+        Err(EchartsError::WasmError(_))
+    ));
+    let svg = chart.toolbox(
+        Toolbox::new()
+            .show(false)
+            .feature(Feature::new().save_as_image(SaveAsImage::new().type_(SaveAsImageType::Svg))),
+    );
+    let instance = renderer.render("chart", &svg).unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    assert!(
+        instance
+            .get_data_url(js("({type:'png'})"))
+            .unwrap()
+            .starts_with("data:image/svg+xml")
+    );
+    js("instance.dispose(); delete globalThis.instance;");
 }

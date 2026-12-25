@@ -107,27 +107,27 @@ async fn registered_series_layout_conversions_and_theme_changes() {
         .unwrap();
     expose(instance.as_ref());
     assert!(js("instance.getZr().painter.getType()==='svg' && instance.getOption().backgroundColor==='#f4f7fa' && instance.getModel().getLocaleModel().get(['time','monthAbbr'])[0]==='Jan-test'").as_bool().unwrap());
-    let layout =
-        WasmRenderer::convert_to_layout(&instance, js("({matrixId:'matrix'})"), js("[0,0]"), None)
-            .unwrap();
+    let layout = instance
+        .convert_to_layout(js("({matrixId:'matrix'})"), js("[0,0]"), None)
+        .unwrap();
     Reflect::set(&js_sys::global(), &"layout".into(), &layout).unwrap();
     assert!(
         js("layout.rect.width>0 && layout.rect.height>0 && Number.isFinite(layout.rect.x)")
             .as_bool()
             .unwrap()
     );
-    let pixel =
-        WasmRenderer::convert_to_pixel(&instance, js("({matrixId:'matrix'})"), js("[0,0]"), None)
-            .unwrap();
+    let pixel = instance
+        .convert_to_pixel(js("({matrixId:'matrix'})"), js("[0,0]"), None)
+        .unwrap();
     Reflect::set(&js_sys::global(), &"pixel".into(), &pixel).unwrap();
     assert!(
         js("pixel.length===2 && pixel.every(Number.isFinite)")
             .as_bool()
             .unwrap()
     );
-    let value =
-        WasmRenderer::convert_from_pixel(&instance, js("({matrixId:'matrix'})"), pixel, None)
-            .unwrap();
+    let value = instance
+        .convert_from_pixel(js("({matrixId:'matrix'})"), pixel, None)
+        .unwrap();
     Reflect::set(&js_sys::global(), &"converted".into(), &value).unwrap();
     assert!(
         js("converted[0]===0 && converted[1]===0")
@@ -138,8 +138,8 @@ async fn registered_series_layout_conversions_and_theme_changes() {
     value["series"][0]["data"][0][2] = 6.into();
     let current: Chart = serde_json::from_value(value).unwrap();
     for theme in [Theme::Dark, Theme::Default] {
-        WasmRenderer::replace(&instance, &current).unwrap();
-        WasmRenderer::set_theme(&instance, theme, true).unwrap();
+        instance.replace(&current).unwrap();
+        instance.set_theme(theme, true).unwrap();
         assert!(js("instance.getOption().series[0].data[0][2]===6 && instance.getOption().matrix[0].id==='matrix'").as_bool().unwrap());
         foreground().await;
     }
@@ -311,12 +311,14 @@ async fn composition_axis_interaction_and_existing_component_gaps() {
     let captured = calls.clone();
     let callback = Closure::<dyn FnMut(JsValue)>::new(move |_| captured.set(captured.get() + 1));
     let function = callback.as_ref().unchecked_ref();
-    WasmRenderer::on(&instance, "legendselectchanged", function).unwrap();
-    WasmRenderer::dispatch_action(&instance, js("({type:'legendToggleSelect',name:'values'})"))
+    instance.on("legendselectchanged", function).unwrap();
+    instance
+        .dispatch_action(js("({type:'legendToggleSelect',name:'values'})"))
         .unwrap();
     assert_eq!(calls.get(), 1);
-    WasmRenderer::off(&instance, "legendselectchanged", function).unwrap();
-    WasmRenderer::dispatch_action(&instance, js("({type:'legendToggleSelect',name:'values'})"))
+    instance.off("legendselectchanged", function).unwrap();
+    instance
+        .dispatch_action(js("({type:'legendToggleSelect',name:'values'})"))
         .unwrap();
     assert_eq!(calls.get(), 1);
     dispose();

@@ -119,20 +119,20 @@ ECharts 6.1 reconstructs options when changing theme. Keep the complete current
 Chart in application state and replace it immediately before every theme change:
 
 ```rust,ignore
-WasmRenderer::replace(&instance, &current_chart)?;
-WasmRenderer::set_theme(&instance, Theme::Dark, true)?;
+instance.replace(&current_chart)?;
+instance.set_theme(Theme::Dark, true)?;
 // To return to the v6 default:
-WasmRenderer::replace(&instance, &current_chart)?;
-WasmRenderer::set_theme(&instance, Theme::Default, true)?;
+instance.replace(&current_chart)?;
+instance.set_theme(Theme::Default, true)?;
 ```
 
 `update` continues to merge options; merge-only updates are not guaranteed to
 survive a theme change. `replace` uses `notMerge: true`. `set_theme`'s final
 argument is `silent`; `Theme::Default` selects ECharts' `default` theme name.
 
-`convert_to_layout`, `convert_to_pixel` and `convert_from_pixel` take the
-instance, JavaScript finder/value, and optional JavaScript options, returning
-`Result<JsValue, EchartsError>`. `dispatch_action` takes a JavaScript payload.
+The instance methods `convert_to_layout`, `convert_to_pixel` and
+`convert_from_pixel` take JavaScript finder/value and optional JavaScript
+options, returning `Result<JsValue, EchartsError>`. `dispatch_action` takes a JavaScript payload.
 `on` and `off` take an event name and a borrowed `js_sys::Function`. Retain the
 Rust `Closure` while subscribed, and pass the same function to `off` before
 dropping it. There is no subscription registry or query/context overload.
