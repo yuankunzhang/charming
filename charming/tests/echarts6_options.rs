@@ -38,6 +38,19 @@ fn visual_map_end_labels_roundtrip_in_display_order() {
 }
 
 #[test]
+fn visual_map_text_deserialization_boundaries() {
+    let null: VisualMap = serde_json::from_value(json!({"text": null})).unwrap();
+    assert!(serde_json::to_value(null).unwrap().get("text").is_none());
+
+    let empty: VisualMap = serde_json::from_value(json!({"text": []})).unwrap();
+    assert_eq!(serde_json::to_value(empty).unwrap()["text"], json!([]));
+
+    for text in [json!("High"), json!(["High", 1]), json!(["High", null])] {
+        assert!(serde_json::from_value::<VisualMap>(json!({"text": text})).is_err());
+    }
+}
+
+#[test]
 fn matrix_hierarchy_cells_and_calendar_placement_roundtrip() {
     let json = roundtrip(
         Chart::new()
