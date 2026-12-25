@@ -2,7 +2,7 @@ use charming::{
     Chart,
     component::{
         Aria, AriaData, AriaLabel, Axis, Calendar, Grid, Matrix, MatrixCell, MatrixCells,
-        MatrixDimension, MatrixDimensionCell, MatrixDimensionLevel, Toolbox,
+        MatrixDimension, MatrixDimensionCell, MatrixDimensionLevel, Toolbox, VisualMap,
     },
     datatype::DataPointItem,
     element::{
@@ -24,6 +24,30 @@ fn roundtrip(chart: Chart) -> Value {
     // Exercise the renderer's typed source walk as well as ordinary JSON serde.
     restored.to_javascript().unwrap();
     json
+}
+
+#[test]
+fn visual_map_end_labels_roundtrip_in_display_order() {
+    let json = roundtrip(
+        Chart::new()
+            .visual_map(VisualMap::new().text(vec!["High".to_owned(), "Low".to_owned()]))
+            .visual_map(VisualMap::new()),
+    );
+    assert_eq!(json["visualMap"][0]["text"], json!(["High", "Low"]));
+    assert!(json["visualMap"][1].get("text").is_none());
+}
+
+#[test]
+fn visual_map_text_deserialization_boundaries() {
+    let null: VisualMap = serde_json::from_value(json!({"text": null})).unwrap();
+    assert!(serde_json::to_value(null).unwrap().get("text").is_none());
+
+    let empty: VisualMap = serde_json::from_value(json!({"text": []})).unwrap();
+    assert_eq!(serde_json::to_value(empty).unwrap()["text"], json!([]));
+
+    for text in [json!("High"), json!(["High", 1]), json!(["High", null])] {
+        assert!(serde_json::from_value::<VisualMap>(json!({"text": text})).is_err());
+    }
 }
 
 #[test]

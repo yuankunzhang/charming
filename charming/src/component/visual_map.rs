@@ -107,6 +107,7 @@ pub struct VisualMap {
     top: Option<CompositeValue>,
     right: Option<CompositeValue>,
     bottom: Option<CompositeValue>,
+    text: Option<Vec<String>>,
     text_style: Option<TextStyle>,
     #[charming_skip_setter]
     range: Option<(f64, f64)>,
