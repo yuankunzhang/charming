@@ -6,6 +6,7 @@ use crate::{
 };
 use charming_macros::CharmingSetters;
 use serde::{Deserialize, Serialize};
+use serde_with::{FromInto, PickFirst, serde_as};
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
@@ -89,6 +90,7 @@ impl From<(String, String)> for LegendItem {
     }
 }
 
+#[serde_as]
 #[serde_with::apply(
   Option => #[serde(skip_serializing_if = "Option::is_none")],
   Vec => #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -154,6 +156,7 @@ pub struct Legend {
     border_color: Option<Color>,
     inactive_color: Option<Color>,
     #[charming_set_vec]
+    #[serde_as(deserialize_as = "Vec<PickFirst<(_, FromInto<String>)>>")]
     data: Vec<LegendItem>,
     animation: Option<bool>,
     animation_duration_update: Option<AnimationTime>,

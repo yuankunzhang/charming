@@ -6,6 +6,7 @@ mod tests {
         element::AxisType,
         series::{Line, Pie},
     };
+    use serde_json::json;
 
     #[test]
     fn test_gallery_serialize_and_deserialize() {
@@ -14,13 +15,13 @@ mod tests {
                 let chart = chart_builder();
                 let json_string = serde_json::to_string(&chart).unwrap_or_else(|e| {
                     panic!(
-                        "Shold be able to serialize sub chart: {sub_key} in {key} charts category, error message: {e}"
+                        "Should be able to serialize sub chart: {sub_key} in {key} charts category, error message: {e}"
                     )
                 });
 
                 let deserialized_chart:Chart = serde_json::from_str(&json_string).unwrap_or_else(|e| {
                     panic!(
-                        "Shold be able to deserialize sub chart: {sub_key} in {key} charts category, error message: {e}"
+                        "Should be able to deserialize sub chart: {sub_key} in {key} charts category, error message: {e}"
                     )
                 });
 
@@ -114,5 +115,202 @@ mod tests {
 
         json["series"][0]["padAngle"] = serde_json::Value::String("2.5".to_owned());
         assert!(serde_json::from_value::<Chart>(json).is_err());
+    }
+
+    #[test]
+    fn test_deserialize_chart_with_single_objects() {
+        let chart_str = r##"{
+          "animationDurationUpdate": 800,
+          "animationEasingUpdate": "quinticInOut",
+          "grid": {
+            "bottom": "50",
+            "containLabel": true,
+            "left": "70",
+            "right": "30",
+            "show": false,
+            "top": "40"
+          },
+          "legend": {
+            "bottom": 10,
+            "data": [
+              "Type1",
+              "Type2",
+              "Type3",
+              "Type4",
+              "Type5",
+              "Type6"
+            ],
+            "itemGap": 15,
+            "itemHeight": 14,
+            "itemWidth": 14,
+            "orient": "horizontal",
+            "show": true,
+            "textStyle": {
+              "fontSize": 12
+            }
+          },
+          "series": [
+            {
+              "animation": true,
+              "animationDuration": 1000,
+              "animationEasing": "bounceOut",
+              "data": [
+                {
+                  "name": "Type1",
+                  "value": 3750
+                },
+                {
+                  "name": "Type2",
+                  "value": 1100
+                },
+                {
+                  "name": "Type3",
+                  "value": 3000
+                },
+                {
+                  "name": "Type4",
+                  "value": 500
+                },
+                {
+                  "name": "Type5",
+                  "value": 12000
+                },
+                {
+                  "name": "Type6",
+                  "value": 12000
+                }
+              ],
+              "emphasis": {
+                "itemStyle": {
+                  "shadowBlur": 10,
+                  "shadowColor": "rgba(0, 0, 0, 0.5)",
+                  "shadowOffsetX": 0
+                }
+              },
+              "name": "",
+              "radius": "50%",
+              "type": "pie"
+            }
+          ],
+          "textStyle": {
+            "color": "#000A26",
+            "fontFamily": "Inter",
+            "fontSize": 12
+          },
+          "title": {
+            "left": 5,
+            "show": false,
+            "text": "Demo pie chart",
+            "textStyle": {
+              "color": "#000A26",
+              "fontSize": 18,
+              "fontWeight": 600
+            }
+          },
+          "tooltip": {
+            "axisPointer": {
+              "type": "shadow"
+            },
+            "show": true,
+            "trigger": "item"
+          },
+          "xAxis": {
+            "axisPointer": {
+              "show": false
+            },
+            "data": [],
+            "name": "",
+            "nameGap": 30,
+            "nameLocation": "middle",
+            "show": false,
+            "type": "category"
+          },
+          "yAxis": {
+            "axisPointer": {
+              "show": false
+            },
+            "data": null,
+            "name": "",
+            "nameGap": 70,
+            "nameLocation": "middle",
+            "show": false,
+            "type": "value"
+          }
+        }"##;
+
+        let chart: Chart = serde_json::from_str(chart_str).unwrap();
+        let output = serde_json::to_value(&chart).unwrap();
+        assert_eq!(output["title"].as_array().unwrap().len(), 1);
+        assert_eq!(output["title"][0]["text"], "Demo pie chart");
+        assert_eq!(
+            output["grid"],
+            json!([{
+                "bottom": "50",
+                "containLabel": true,
+                "left": "70",
+                "right": "30",
+                "show": false,
+                "top": "40"
+            }])
+        );
+        assert_eq!(
+            output["legend"]["data"],
+            json!([
+                {"name": "Type1"},
+                {"name": "Type2"},
+                {"name": "Type3"},
+                {"name": "Type4"},
+                {"name": "Type5"},
+                {"name": "Type6"}
+            ])
+        );
+        assert_eq!(output["xAxis"]["type"], "category");
+        assert!(output["xAxis"].get("data").is_none());
+        assert_eq!(output["yAxis"]["type"], "value");
+        assert!(output["yAxis"].get("data").is_none());
+        assert_eq!(serde_json::from_value::<Chart>(output).unwrap(), chart);
+        chart.to_javascript().unwrap();
+    }
+
+    #[test]
+    fn test_deserialize_chart_with_arrays() {
+        let expected = json!({
+            "title": [{"text": "First"}, {"text": "Second"}],
+            "grid": [{"containLabel": true}, {"left": "30%"}],
+            "legend": [
+                {"data": [{"name": "First"}, {"name": "Second", "icon": "circle"}]},
+                {"data": [{"name": "Third", "icon": "diamond"}]}
+            ],
+            "xAxis": [{"data": ["A"]}, {"type": "value"}]
+        });
+        let mut input = expected.clone();
+        input["legend"][0]["data"][0] = json!("First");
+        let chart: Chart = serde_json::from_value(input).unwrap();
+        let output = serde_json::to_value(&chart).unwrap();
+        assert_eq!(output, expected);
+        assert_eq!(serde_json::from_value::<Chart>(output).unwrap(), chart);
+    }
+
+    #[test]
+    fn test_deserialize_chart_with_empty_collections() {
+        for input in ["{}", r#"{"title":[],"grid":[]}"#] {
+            let chart: Chart = serde_json::from_str(input).unwrap();
+            assert_eq!(serde_json::to_value(chart).unwrap(), json!({}));
+        }
+    }
+
+    #[test]
+    fn test_deserialize_chart_rejects_invalid_shapes() {
+        for input in [
+            r#"{"title":"title"}"#,
+            r#"{"grid":1}"#,
+            r#"{"xAxis":{"data":"category"}}"#,
+            r#"{"legend":{"data":[false]}}"#,
+            r#"{"legend":{"data":["valid",null]}}"#,
+            r#"{"legend":{"data":[{"icon":"circle"}]}}"#,
+            r#"{"legend":{"data":[{"name":"series","icon":1}]}}"#,
+        ] {
+            assert!(serde_json::from_str::<Chart>(input).is_err(), "{input}");
+        }
     }
 }
