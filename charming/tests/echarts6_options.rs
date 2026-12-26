@@ -242,12 +242,21 @@ fn candlestick_options_roundtrip() {
                 .progressive_threshold(750)
                 .progressive_chunk_mode(ProgressiveChunkMode::Mod)
                 .dimensions(dim!["day", "open", "close", "low", "high"])
-                .encode(DimensionEncode::new().x("day").y(vec!["open", "close", "low", "high"]))
+                .encode(
+                    DimensionEncode::new()
+                        .x("day")
+                        .y(vec!["open", "close", "low", "high"]),
+                )
                 .data_group_id("prices")
-                .mark_point(MarkPoint::new().data(vec![("max", "High")]).symbol_rotate(30))
-                .mark_line(MarkLine::new().data(vec![MarkLineVariant::Simple(
-                    ("average", "Average").into(),
-                )]))
+                .mark_point(
+                    MarkPoint::new()
+                        .data(vec![("max", "High")])
+                        .symbol_rotate(30),
+                )
+                .mark_line(
+                    MarkLine::new()
+                        .data(vec![MarkLineVariant::Simple(("average", "Average").into())]),
+                )
                 .mark_area(MarkArea::new().data(vec![(
                     MarkAreaData::new().x_axis("Mon"),
                     MarkAreaData::new().x_axis("Tue"),
@@ -421,7 +430,10 @@ fn candlestick_rejects_invalid_option_types() {
         ("universalTransition", json!({"enabled": "true"})),
         ("universalTransition", json!({"seriesKey": ["open", 1]})),
         ("universalTransition", json!({"divideShape": "merge"})),
-        ("universalTransition", json!({"divideShape": {"clone": null}})),
+        (
+            "universalTransition",
+            json!({"divideShape": {"clone": null}}),
+        ),
         ("universalTransition", json!({"delay": "function() {}"})),
         ("markPoint", json!({"symbolRotate": "30"})),
         ("markPoint", json!({"animationEasingUpdate": 300})),
