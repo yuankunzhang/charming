@@ -5,14 +5,18 @@ use charming::{
         MatrixDimension, MatrixDimensionCell, MatrixDimensionLevel, Toolbox, VisualMap,
     },
     datatype::DataPointItem,
+    dim,
     element::{
-        AxisLabel, AxisType, CoordinateSystem, CoordinateSystemUsage, Cursor, Formatter,
-        JsFunction, TimeFormatterEntry, TimeFormatterValue, TimeUnit,
+        AxisLabel, AxisType, Blur, BlurScope, CoordinateSystem, CoordinateSystemUsage, Cursor,
+        DimensionEncode, DivideShape, Easing, Emphasis, Formatter, ItemStyle, JsFunction, MarkArea,
+        MarkAreaData, MarkLine, MarkLineVariant, MarkPoint, Select, SelectedMode, SeriesKey,
+        TimeFormatterEntry, TimeFormatterValue, TimeUnit, UniversalTransition,
     },
     series::{
         Candlestick, Chord, ChordEdge, ChordNode, Custom, Line, LineEventTarget, Lines, Map,
-        MapData, Treemap, TreemapNode,
+        MapData, ProgressiveChunkMode, Treemap, TreemapNode,
     },
+    val,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -199,4 +203,246 @@ fn series_dispatch_time_dictionary_and_accessibility_preserve_new_branches() {
         json["series"][7]["data"][0]["children"][0]["cursor"],
         "pointer"
     );
+}
+
+#[test]
+fn candlestick_omits_unset_options_and_ignores_old_coordinate_key() {
+    let minimal = json!({"type": "candlestick"});
+    let built = roundtrip(Chart::new().series(Candlestick::new()));
+    assert_eq!(built["series"][0], minimal);
+
+    let old = serde_json::from_value(json!({
+        "series": [{"type": "candlestick", "coordiateSystem": "cartesian2d"}],
+    }))
+    .unwrap();
+    assert_eq!(roundtrip(old)["series"][0], minimal);
+}
+
+#[test]
+fn candlestick_options_roundtrip() {
+    let json = roundtrip(
+        Chart::new().series(
+            Candlestick::new()
+                .coordinate_system(CoordinateSystem::Cartesian2d)
+                .coordinate_system_usage(CoordinateSystemUsage::Data)
+                .coord(val!["Mon", 2])
+                .x_axis_index(1)
+                .x_axis_id("days")
+                .y_axis_index(2)
+                .y_axis_id("price")
+                .bar_width("60%")
+                .bar_min_width(2)
+                .bar_max_width(14.5)
+                .emphasis(Emphasis::new().blur_scope(BlurScope::CoordinateSystem))
+                .blur(Blur::new().item_style(ItemStyle::new().opacity(0.5)))
+                .select(Select::new().disabled(true))
+                .large(true)
+                .large_threshold(500)
+                .progressive(200)
+                .progressive_threshold(750)
+                .progressive_chunk_mode(ProgressiveChunkMode::Mod)
+                .dimensions(dim!["day", "open", "close", "low", "high"])
+                .encode(
+                    DimensionEncode::new()
+                        .x("day")
+                        .y(vec!["open", "close", "low", "high"]),
+                )
+                .data_group_id("prices")
+                .mark_point(
+                    MarkPoint::new()
+                        .data(vec![("max", "High")])
+                        .symbol_rotate(30),
+                )
+                .mark_line(
+                    MarkLine::new()
+                        .data(vec![MarkLineVariant::Simple(("average", "Average").into())]),
+                )
+                .mark_area(MarkArea::new().data(vec![(
+                    MarkAreaData::new().x_axis("Mon"),
+                    MarkAreaData::new().x_axis("Tue"),
+                )]))
+                .clip(false)
+                .zlevel(1)
+                .z(2)
+                .silent(true)
+                .animation_duration(200)
+                .animation_easing("cubic-bezier(0.25, 0.1, 0.25, 1)"),
+        ),
+    );
+    assert_eq!(
+        json["series"][0],
+        json!({
+            "type": "candlestick",
+            "coordinateSystem": "cartesian2d",
+            "coordinateSystemUsage": "data",
+            "coord": ["Mon", 2],
+            "xAxisIndex": 1.0,
+            "xAxisId": "days",
+            "yAxisIndex": 2.0,
+            "yAxisId": "price",
+            "barWidth": "60%",
+            "barMinWidth": 2,
+            "barMaxWidth": 14.5,
+            "emphasis": {"blurScope": "coordinateSystem"},
+            "blur": {"itemStyle": {"opacity": 0.5}},
+            "select": {"disabled": true},
+            "large": true,
+            "largeThreshold": 500.0,
+            "progressive": 200.0,
+            "progressiveThreshold": 750.0,
+            "progressiveChunkMode": "mod",
+            "dimensions": [
+                {"name": "day"}, {"name": "open"}, {"name": "close"},
+                {"name": "low"}, {"name": "high"}
+            ],
+            "encode": {"x": "day", "y": ["open", "close", "low", "high"]},
+            "dataGroupId": "prices",
+            "markPoint": {"data": [{"type": "max", "name": "High"}], "symbolRotate": 30.0},
+            "markLine": {"data": [{"type": "average", "name": "Average"}]},
+            "markArea": {"data": [[{"xAxis": "Mon"}, {"xAxis": "Tue"}]]},
+            "clip": false,
+            "zlevel": 1.0,
+            "z": 2.0,
+            "silent": true,
+            "animationDuration": 200.0,
+            "animationEasing": "cubic-bezier(0.25, 0.1, 0.25, 1)",
+        })
+    );
+}
+
+#[test]
+fn candlestick_selection_and_transition_use_native_json_shapes() {
+    for (mode, expected) in [
+        (true.into(), json!(true)),
+        (false.into(), json!(false)),
+        (SelectedMode::Single, json!("single")),
+        (SelectedMode::Multiple, json!("multiple")),
+        (SelectedMode::Series, json!("series")),
+    ] {
+        let json = roundtrip(Chart::new().series(Candlestick::new().selected_mode(mode)));
+        assert_eq!(json["series"][0]["selectedMode"], expected);
+    }
+
+    for (transition, expected) in [
+        (true.into(), json!(true)),
+        (false.into(), json!(false)),
+        (
+            UniversalTransition::Options {
+                enabled: None,
+                series_key: Some(SeriesKey::String("price".into())),
+                divide_shape: Some(DivideShape::Clone),
+                delay: None,
+            },
+            json!({"seriesKey": "price", "divideShape": "clone"}),
+        ),
+    ] {
+        let candlestick = Candlestick::new().universal_transition(transition);
+        let json = roundtrip(Chart::new().series(candlestick));
+        assert_eq!(json["series"][0]["universalTransition"], expected);
+    }
+}
+
+#[test]
+fn candlestick_and_shared_mark_point_callbacks_keep_their_paths() {
+    let source = "function() { return 12; }";
+    let callback = JsFunction::from(source);
+    let chart = Chart::new()
+        .series(
+            Candlestick::new()
+                .animation_delay(callback.clone())
+                .universal_transition(UniversalTransition::Options {
+                    enabled: Some(true),
+                    series_key: Some(SeriesKey::Array(vec!["open".into(), "close".into()])),
+                    divide_shape: Some(DivideShape::Split),
+                    delay: Some(callback.clone()),
+                }),
+        )
+        .series(
+            Line::new().mark_point(
+                MarkPoint::new()
+                    .data(vec![("max", "High")])
+                    .symbol_rotate(callback.clone())
+                    .symbol_keep_aspect(true)
+                    .silent(true)
+                    .animation(true)
+                    .animation_threshold(50)
+                    .animation_duration(200)
+                    .animation_easing(Easing::Linear)
+                    .animation_delay(10)
+                    .animation_duration_update(300)
+                    .animation_easing_update(Easing::QuadraticOut)
+                    .animation_delay_update(callback),
+            ),
+        );
+    let json = serde_json::to_value(&chart).unwrap();
+    let function = json!({"type": "function", "source": source});
+    assert_eq!(json["series"][0]["animationDelay"], function);
+    assert_eq!(
+        json["series"][0]["universalTransition"],
+        json!({
+            "enabled": true,
+            "seriesKey": ["open", "close"],
+            "divideShape": "split",
+            "delay": function,
+        })
+    );
+    assert_eq!(
+        json["series"][1]["markPoint"],
+        json!({
+            "data": [{"type": "max", "name": "High"}],
+            "symbolRotate": function,
+            "symbolKeepAspect": true,
+            "silent": true,
+            "animation": true,
+            "animationThreshold": 50.0,
+            "animationDuration": 200.0,
+            "animationEasing": "linear",
+            "animationDelay": 10.0,
+            "animationDurationUpdate": 300.0,
+            "animationEasingUpdate": "quadraticOut",
+            "animationDelayUpdate": function,
+        })
+    );
+    let restored: Chart = serde_json::from_value(json).unwrap();
+    assert_eq!(restored, chart);
+    let script = restored.to_javascript().unwrap();
+    for path in [
+        r#"["series"][0]["animationDelay"]"#,
+        r#"["series"][0]["universalTransition"]["delay"]"#,
+        r#"["series"][1]["markPoint"]["symbolRotate"]"#,
+        r#"["series"][1]["markPoint"]["animationDelayUpdate"]"#,
+    ] {
+        assert!(script.contains(&format!("option{path} = value;")), "{path}");
+    }
+    assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 4);
+}
+
+#[test]
+fn candlestick_rejects_invalid_option_types() {
+    for (field, value) in [
+        ("xAxisId", json!(1)),
+        ("barWidth", json!(false)),
+        ("coord", json!({})),
+        ("selectedMode", json!(1)),
+        ("selectedMode", json!("all")),
+        ("selectedMode", json!({"single": null})),
+        ("universalTransition", json!([true, "price", "clone", null])),
+        ("universalTransition", json!({"enabled": "true"})),
+        ("universalTransition", json!({"seriesKey": ["open", 1]})),
+        ("universalTransition", json!({"divideShape": "merge"})),
+        (
+            "universalTransition",
+            json!({"divideShape": {"clone": null}}),
+        ),
+        ("universalTransition", json!({"delay": "function() {}"})),
+        ("markPoint", json!({"symbolRotate": "30"})),
+        ("markPoint", json!({"animationEasingUpdate": 300})),
+    ] {
+        let mut series = json!({"type": "candlestick"});
+        series[field] = value;
+        assert!(
+            serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
+            "{field}"
+        );
+    }
 }

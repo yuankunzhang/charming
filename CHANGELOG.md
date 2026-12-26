@@ -13,6 +13,23 @@
   Canvas exports before they can hide components, and report empty Canvas
   data URLs as errors. See the [WASM migration guide](README.md#wasm-instance-api-08-migration)
   for synchronous and animated exports.
+- Complete candlestick options for coordinates, widths, interaction states,
+  large and progressive rendering, data mapping, markers, layering, and animation
+  ([#206](https://github.com/yuankunzhang/charming/pull/206)). Replace
+  `Candlestick::coordiate_system(...)` with `Candlestick::coordinate_system(...)`
+  and rename `coordiateSystem` to `coordinateSystem` in saved candlestick JSON.
+  Axis IDs are strings. Use `data` or `box` for `coordinateSystemUsage`,
+  `CompositeValue` for `coord`, `Dimension` objects for `dimensions`, and numbers
+  or percentage strings for all three bar widths. `progressiveChunkMode` takes
+  `sequential` or `mod`. Candlestick duration and delay accept numbers or
+  `JsFunction`, and candlestick easing accepts strings.
+  `SelectedMode` accepts booleans and `single`, `multiple`, or `series`.
+  `UniversalTransition` accepts a boolean or an options object with boolean
+  `enabled`, a string or string array `seriesKey`, `clone` or `split` for
+  `divideShape`, and a `JsFunction` for `delay`.
+- Extend shared `MarkPoint` options with symbol rotation, aspect preservation,
+  silence, and animation. Rotation, duration, and delay accept numbers or
+  `JsFunction`. Initial and update easing use the `Easing` enum.
 
 ## 0.7.0
 
