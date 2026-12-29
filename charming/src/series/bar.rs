@@ -5,7 +5,7 @@ use crate::{
     datatype::{CompositeValue, DataFrame, DataPoint},
     element::{
         BackgroundStyle, ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, MarkLine, Sampling,
-        Tooltip,
+        SelectedMode, Tooltip, UniversalTransition,
     },
 };
 
@@ -27,6 +27,8 @@ pub struct Bar {
     color_by: Option<ColorBy>,
     name: Option<String>,
     legend_hover_link: Option<bool>,
+    selected_mode: Option<SelectedMode>,
+    universal_transition: Option<UniversalTransition>,
     coordinate_system: Option<CoordinateSystem>,
     x_axis_index: Option<f64>,
     y_axis_index: Option<f64>,

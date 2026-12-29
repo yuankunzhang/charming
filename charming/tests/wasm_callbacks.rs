@@ -9,9 +9,10 @@ use charming::{
     datatype::{Dataset, Source, Transform},
     element::{
         AnimationTime, AreaStyle, AxisLabel, AxisType, Color, DataBackground, Formatter, ItemStyle,
-        JsFunction, Label, Symbol, SymbolSize, TextStyle, Tooltip,
+        JsFunction, Label, SelectedMode, Symbol, SymbolSize, TextStyle, Tooltip,
+        UniversalTransition,
     },
-    series::{Bar, Custom, Line},
+    series::{Bar, Custom, Line, Pie},
 };
 use js_sys::{Promise, Reflect, eval, futures::JsFuture};
 use std::collections::HashMap;
@@ -47,6 +48,113 @@ fn chart() -> Chart {
 
 fn read_back(chart: &Chart) -> Chart {
     serde_json::from_str(&serde_json::to_string(chart).unwrap()).unwrap()
+}
+
+fn fruit_chart(pie: bool, transition: UniversalTransition) -> Chart {
+    let data = vec![(8, "A"), (4, "B"), (5, "C")];
+    let chart = Chart::new()
+        .animation(true)
+        .animation_duration(0)
+        .animation_duration_update(1000)
+        .x_axis(
+            Axis::new()
+                .type_(AxisType::Category)
+                .data(vec!["A", "B", "C"])
+                .show(!pie),
+        )
+        .y_axis(Axis::new().type_(AxisType::Value).show(!pie));
+    if pie {
+        chart.series(
+            Pie::new()
+                .id("fruit")
+                .data(data)
+                .selected_mode(SelectedMode::Multiple)
+                .universal_transition(transition),
+        )
+    } else {
+        chart.series(
+            Bar::new()
+                .id("fruit")
+                .data(data)
+                .selected_mode(SelectedMode::Multiple)
+                .universal_transition(transition),
+        )
+    }
+}
+
+#[wasm_bindgen_test]
+fn bar_and_pie_select_multiple_data_items() {
+    setup();
+    let renderer = WasmRenderer::new(400, 300);
+    for (pie, kind) in [(false, "bar"), (true, "pie")] {
+        let chart = fruit_chart(pie, false.into()).animation(false);
+        let instance = renderer.render("chart", &chart).unwrap();
+        for index in [0, 2] {
+            instance
+                .dispatch_action(js(&format!(
+                    "({{type:'select',seriesIndex:0,dataIndex:{index}}})"
+                )))
+                .unwrap();
+        }
+        let selected = js(r#"
+            (() => {
+                const chart = echarts.getInstanceByDom(document.getElementById('chart'));
+                return JSON.stringify(chart.getModel().getSeriesByIndex(0).getSelectedDataIndices());
+            })()
+        "#);
+        instance.dispose().unwrap();
+        assert_eq!(selected.as_string().as_deref(), Some("[0,2]"), "{kind}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn bar_and_pie_transition_requires_enabled_target_in_both_directions() {
+    setup();
+    let renderer = WasmRenderer::new(400, 300);
+    for (target_pie, target_kind) in [(true, "pie"), (false, "bar")] {
+        for target_enabled in [false, true] {
+            let source = fruit_chart(!target_pie, (!target_enabled).into());
+            let target = fruit_chart(
+                target_pie,
+                UniversalTransition::Options {
+                    enabled: Some(target_enabled),
+                    series_key: None,
+                    divide_shape: None,
+                    delay: Some(JsFunction::new_with_args(
+                        "index, count",
+                        "globalThis.fruitTransitionCalls++; return 0;",
+                    )),
+                },
+            );
+            let instance = renderer.render("chart", &source).unwrap();
+            js("globalThis.fruitTransitionCalls = 0;");
+            let update = instance.update(&target);
+            let calls = js("globalThis.fruitTransitionCalls").as_f64().unwrap();
+            let view = js(r#"
+                (() => {
+                    const chart = echarts.getInstanceByDom(document.getElementById('chart'));
+                    const {series, xAxis, yAxis} = chart.getOption();
+                    return JSON.stringify([series.map(s => s.type), xAxis.map(a => a.show), yAxis.map(a => a.show)]);
+                })()
+            "#);
+            instance.dispose().unwrap();
+            js("delete globalThis.fruitTransitionCalls;");
+            update.unwrap();
+            let expected = format!(
+                r#"[["{target_kind}"],[{show}],[{show}]]"#,
+                show = !target_pie
+            );
+            assert_eq!(view.as_string().as_deref(), Some(expected.as_str()));
+            assert!(
+                if target_enabled {
+                    calls > 0.0
+                } else {
+                    calls == 0.0
+                },
+                "target {target_kind}, transition enabled={target_enabled}, delay calls={calls}"
+            );
+        }
+    }
 }
 
 fn assert_executed(instance: &JsValue) {

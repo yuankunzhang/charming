@@ -137,6 +137,72 @@ options, returning `Result<JsValue, EchartsError>`. `dispatch_action` takes a Ja
 Rust `Closure` while subscribed, and pass the same function to `off` before
 dropping it. There is no subscription registry or query/context overload.
 
+## Switching between Bar and Pie in WASM
+
+Both series accept `selected_mode`. Use `false` to disable selection,
+`true` or `SelectedMode::Single` for one item, `SelectedMode::Multiple`
+for several items, and `SelectedMode::Series` to select the entire series.
+Selection state may reset when switching series types.
+
+Use the same series ID and matching data names in both views. Enable animation
+and universal transition on the incoming view. The example enables them in
+both views so either can be the target. For detailed `UniversalTransition::Options`,
+set `enabled: Some(true)` and supply any optional `series_key` (string or string
+array), `divide_shape` (`Clone` or `Split`), or `delay` (`JsFunction`).
+
+`update` merges into the live chart. Set axis visibility explicitly on each
+switch so the axes disappear in Pie and return in Bar.
+
+```rust,ignore
+use charming::{
+    Chart, WasmRenderer,
+    component::Axis,
+    element::{AxisType, SelectedMode},
+    series::{Bar, Pie},
+};
+
+fn fruit_chart(pie: bool) -> Chart {
+    let data = vec![(8, "A"), (4, "B"), (5, "C")];
+    let chart = Chart::new()
+        .animation(true)
+        .animation_duration(0)
+        .animation_duration_update(1000)
+        .x_axis(
+            Axis::new()
+                .type_(AxisType::Category)
+                .data(vec!["A", "B", "C"])
+                .show(!pie),
+        )
+        .y_axis(Axis::new().type_(AxisType::Value).show(!pie));
+    if pie {
+        chart.series(
+            Pie::new()
+                .id("fruit")
+                .data(data)
+                .selected_mode(SelectedMode::Multiple)
+                .universal_transition(true),
+        )
+    } else {
+        chart.series(
+            Bar::new()
+                .id("fruit")
+                .data(data)
+                .selected_mode(SelectedMode::Multiple)
+                .universal_transition(true),
+        )
+    }
+}
+
+// On mount, with a DOM element whose ID is "chart".
+let instance = WasmRenderer::new(400, 300).render("chart", &fruit_chart(false))?;
+// In the handler that switches to Pie.
+instance.update(&fruit_chart(true))?;
+// In the handler that switches back to Bar.
+instance.update(&fruit_chart(false))?;
+// On unmount.
+instance.dispose()?;
+```
+
 ## Engine behavior to review
 
 - `tooltip.valueFormatter`'s second argument is the original input data index,

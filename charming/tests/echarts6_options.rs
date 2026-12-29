@@ -13,8 +13,8 @@ use charming::{
         TimeFormatterEntry, TimeFormatterValue, TimeUnit, UniversalTransition,
     },
     series::{
-        Candlestick, Chord, ChordEdge, ChordNode, Custom, Line, LineEventTarget, Lines, Map,
-        MapData, ProgressiveChunkMode, Treemap, TreemapNode,
+        Bar, Candlestick, Chord, ChordEdge, ChordNode, Custom, Line, LineEventTarget, Lines, Map,
+        MapData, Pie, ProgressiveChunkMode, Treemap, TreemapNode,
     },
     val,
 };
@@ -311,7 +311,44 @@ fn candlestick_options_roundtrip() {
 }
 
 #[test]
-fn candlestick_selection_and_transition_use_native_json_shapes() {
+fn bar_and_pie_keep_defaults_and_accept_boolean_options() {
+    let minimal = roundtrip(Chart::new().series(Bar::new()).series(Pie::new()));
+    assert_eq!(minimal["series"], json!([{"type": "bar"}, {"type": "pie"}]));
+
+    for enabled in [true, false] {
+        let json = roundtrip(
+            Chart::new()
+                .series(
+                    Bar::new()
+                        .selected_mode(enabled)
+                        .universal_transition(enabled),
+                )
+                .series(
+                    Pie::new()
+                        .selected_mode(enabled)
+                        .universal_transition(enabled)
+                        .selected_offset(12)
+                        .pad_angle(2.5),
+                ),
+        );
+        assert_eq!(
+            json["series"],
+            json!([
+                {"type": "bar", "selectedMode": enabled, "universalTransition": enabled},
+                {
+                    "type": "pie",
+                    "selectedMode": enabled,
+                    "universalTransition": enabled,
+                    "selectedOffset": 12.0,
+                    "padAngle": 2.5,
+                },
+            ])
+        );
+    }
+}
+
+#[test]
+fn selection_and_transition_use_native_json_shapes() {
     for (mode, expected) in [
         (true.into(), json!(true)),
         (false.into(), json!(false)),
@@ -319,8 +356,18 @@ fn candlestick_selection_and_transition_use_native_json_shapes() {
         (SelectedMode::Multiple, json!("multiple")),
         (SelectedMode::Series, json!("series")),
     ] {
-        let json = roundtrip(Chart::new().series(Candlestick::new().selected_mode(mode)));
-        assert_eq!(json["series"][0]["selectedMode"], expected);
+        let json = roundtrip(
+            Chart::new()
+                .series(Candlestick::new().selected_mode(mode))
+                .series(Bar::new().selected_mode(mode))
+                .series(Pie::new().selected_mode(mode)),
+        );
+        for index in 0..3 {
+            assert_eq!(
+                json["series"][index]["selectedMode"], expected,
+                "series {index}"
+            );
+        }
     }
 
     for (transition, expected) in [
@@ -336,10 +383,52 @@ fn candlestick_selection_and_transition_use_native_json_shapes() {
             json!({"seriesKey": "price", "divideShape": "clone"}),
         ),
     ] {
-        let candlestick = Candlestick::new().universal_transition(transition);
-        let json = roundtrip(Chart::new().series(candlestick));
-        assert_eq!(json["series"][0]["universalTransition"], expected);
+        let json = roundtrip(
+            Chart::new()
+                .series(Candlestick::new().universal_transition(transition.clone()))
+                .series(Bar::new().universal_transition(transition.clone()))
+                .series(Pie::new().universal_transition(transition)),
+        );
+        for index in 0..3 {
+            assert_eq!(
+                json["series"][index]["universalTransition"], expected,
+                "series {index}"
+            );
+        }
     }
+}
+
+#[test]
+fn bar_and_pie_transition_delay_keeps_its_callback_path() {
+    let source = "function(index, count) { return index * 50; }";
+    let transition = UniversalTransition::Options {
+        enabled: Some(true),
+        series_key: Some(SeriesKey::Array(vec!["fruit".into(), "sales".into()])),
+        divide_shape: Some(DivideShape::Split),
+        delay: Some(JsFunction::from(source)),
+    };
+    let chart = Chart::new()
+        .series(Bar::new().universal_transition(transition.clone()))
+        .series(Pie::new().universal_transition(transition));
+    let json = roundtrip(chart);
+    let script = serde_json::from_value::<Chart>(json.clone())
+        .unwrap()
+        .to_javascript()
+        .unwrap();
+    for index in 0..2 {
+        assert_eq!(
+            json["series"][index]["universalTransition"],
+            json!({
+                "enabled": true,
+                "seriesKey": ["fruit", "sales"],
+                "divideShape": "split",
+                "delay": {"type": "function", "source": source},
+            })
+        );
+        let path = format!(r#"option["series"][{index}]["universalTransition"]["delay"] = value;"#);
+        assert!(script.contains(&path), "{path}");
+    }
+    assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 2);
 }
 
 #[test]
@@ -423,6 +512,21 @@ fn candlestick_rejects_invalid_option_types() {
         ("xAxisId", json!(1)),
         ("barWidth", json!(false)),
         ("coord", json!({})),
+        ("markPoint", json!({"symbolRotate": "30"})),
+        ("markPoint", json!({"animationEasingUpdate": 300})),
+    ] {
+        let mut series = json!({"type": "candlestick"});
+        series[field] = value;
+        assert!(
+            serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn selection_and_transition_reject_invalid_option_types() {
+    for (field, value) in [
         ("selectedMode", json!(1)),
         ("selectedMode", json!("all")),
         ("selectedMode", json!({"single": null})),
@@ -435,14 +539,14 @@ fn candlestick_rejects_invalid_option_types() {
             json!({"divideShape": {"clone": null}}),
         ),
         ("universalTransition", json!({"delay": "function() {}"})),
-        ("markPoint", json!({"symbolRotate": "30"})),
-        ("markPoint", json!({"animationEasingUpdate": 300})),
     ] {
-        let mut series = json!({"type": "candlestick"});
-        series[field] = value;
-        assert!(
-            serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
-            "{field}"
-        );
+        for kind in ["candlestick", "bar", "pie"] {
+            let mut series = json!({"type": kind});
+            series[field] = value.clone();
+            assert!(
+                serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
+                "{kind}.{field}: {value}"
+            );
+        }
     }
 }
