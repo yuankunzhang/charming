@@ -214,6 +214,45 @@ fn preparation_errors_and_instance_ownership() {
 }
 
 #[wasm_bindgen_test]
+fn dispose_allows_a_fresh_chart_on_the_same_element() {
+    setup();
+    let renderer = WasmRenderer::new(400, 300);
+    let first = renderer
+        .render("chart", &Chart::new().title(Title::new().text("old")))
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"first".into(), first.as_ref()).unwrap();
+    first.dispose().unwrap();
+    assert!(js("first.isDisposed()").is_truthy());
+    assert!(js("echarts.getInstanceByDom(document.getElementById('chart'))").is_undefined());
+
+    let fresh = renderer.render("chart", &Chart::new()).unwrap();
+    Reflect::set(&js_sys::global(), &"fresh".into(), fresh.as_ref()).unwrap();
+    assert!(js("fresh !== first && !fresh.getOption().title?.length").is_truthy());
+    fresh
+        .update(&Chart::new().title(Title::new().text("new")))
+        .unwrap();
+    assert!(js("fresh.getOption().title[0].text === 'new'").is_truthy());
+    fresh.dispose().unwrap();
+    js("delete globalThis.first; delete globalThis.fresh;");
+}
+
+#[wasm_bindgen_test]
+fn dispose_returns_javascript_errors() {
+    setup();
+    let instance = WasmRenderer::new(400, 300)
+        .render("chart", &Chart::new())
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    js("instance.dispose = () => { throw new Error('dispose failed'); };");
+    assert!(matches!(
+        instance.dispose(),
+        Err(EchartsError::WasmError(_))
+    ));
+    js("delete instance.dispose; delete globalThis.instance;");
+    instance.dispose().unwrap();
+}
+
+#[wasm_bindgen_test]
 fn repeated_render_and_update_use_current_source() {
     setup();
     let renderer = WasmRenderer::new(400, 300);
