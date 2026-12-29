@@ -54,9 +54,9 @@ foundation, with PanagiotisS and Yuankun's contribution credits preserved.
 
 ## WASM instance API (0.8 migration)
 
-`WasmRenderer` configures rendering. The returned `Echarts` handle represents
-an existing browser chart; use its methods to update, resize, interact with or
-export that chart. `Chart` remains the serializable chart configuration.
+`WasmRenderer` configures rendering and registers extensions. Rendering returns
+an `Echarts` handle to the live browser chart. Keep this handle for updates,
+interaction, export and cleanup. `Chart` remains the serializable configuration.
 
 ```rust,ignore
 let chart = chart.animation(false);
@@ -64,6 +64,9 @@ let updated_chart = updated_chart.animation(false);
 let instance = WasmRenderer::new(400, 300).render_into(&element, &chart)?;
 instance.update(&updated_chart)?;
 let data_url = instance.get_data_url(wasm_bindgen::JsValue::UNDEFINED)?;
+
+// Release the chart when the component unmounts.
+instance.dispose()?;
 ```
 
 With animation enabled, subscribe with `instance.on("finished", callback)`
@@ -93,7 +96,7 @@ element, rendering returns `WasmError` before applying the options.
 | `instance.resize(raw_js_options)` | `instance.resize(ChartResize::new(width, height, silent, animation))?` |
 | `instance.resize(JsValue::UNDEFINED)` | `instance.resize(ChartResize::default())?` |
 | `ChartResize { width, height, silent, animation }` | `ChartResize::new(width, height, silent, animation)` or a struct literal with optional fields |
-| New in 0.8 | `renderer.render_into(&element, &chart)?` and `instance.get_data_url(options)?` |
+| New in 0.8 | `renderer.render_into(&element, &chart)?`, `instance.get_data_url(options)?`, `instance.dispose()?` |
 
 Typed `resize` returns a `Result` for serialization and synchronous JS errors.
 `ChartResize::default()` keeps the current sizing mode (fixed pixels or
@@ -113,8 +116,13 @@ empty Canvas data URL (`data:,`) also returns `WasmError`. SVG uses ECharts'
 SVG export behavior, including at zero width. In ECharts 6.1.0, other export
 exceptions can leave components named in `excludeComponents` hidden.
 
-Register extensions through `WasmRenderer`. Explicit public disposal is
-tracked in [#217](https://github.com/yuankunzhang/charming/pull/217).
+Before disposal, call `instance.off` for each registered handler while its
+Rust closure is still alive. Calling `instance.dispose()?` invalidates all
+handles to that chart and frees the container for a fresh render without
+the old options. If JavaScript throws, `dispose` returns `EchartsError::WasmError`.
+
+The [Leptos demo](https://github.com/yuankunzhang/charming/blob/main/examples/leptos-demo/src/main.rs)
+stores the handle with `StoredValue::new_local` and calls `dispose` in `on_cleanup`.
 
 ## Themes
 

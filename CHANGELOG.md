@@ -13,6 +13,9 @@
   Canvas exports before they can hide components, and report empty Canvas
   data URLs as errors. See the [WASM migration guide](README.md#wasm-instance-api-08-migration)
   for synchronous and animated exports.
+- Add `Echarts::dispose()` to release a live WASM chart and reuse its container
+  for a fresh chart. Disposal invalidates all handles to the same instance
+  ([#217](https://github.com/yuankunzhang/charming/pull/217)).
 - Complete candlestick options for coordinates, widths, interaction states,
   large and progressive rendering, data mapping, markers, layering, and animation
   ([#206](https://github.com/yuankunzhang/charming/pull/206)). Replace
