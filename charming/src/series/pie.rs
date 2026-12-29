@@ -1,8 +1,8 @@
 use crate::{
     datatype::{CompositeValue, DataFrame, DataPoint},
     element::{
-        ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, LabelLine, SelectedMode, Tooltip,
-        UniversalTransition,
+        ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, LabelLine, Select, SelectedMode,
+        Tooltip, UniversalTransition,
     },
 };
 use charming_macros::CharmingSetters;
@@ -44,6 +44,7 @@ pub struct Pie {
     geo_index: Option<f64>,
     calendar_index: Option<f64>,
     selected_mode: Option<SelectedMode>,
+    select: Option<Select>,
     selected_offset: Option<f64>,
     universal_transition: Option<UniversalTransition>,
     clockwise: Option<bool>,

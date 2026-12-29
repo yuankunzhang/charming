@@ -2,7 +2,7 @@ use crate::{
     datatype::{DataFrame, DataPoint},
     element::{
         ColorBy, CoordinateSystem, DimensionEncode, Emphasis, ItemStyle, Label, MarkArea, MarkLine,
-        Symbol, SymbolSize,
+        Select, SelectedMode, Symbol, SymbolSize, UniversalTransition,
     },
 };
 use charming_macros::CharmingSetters;
@@ -36,6 +36,9 @@ pub struct Scatter {
     type_: String,
     id: Option<String>,
     name: Option<String>,
+    selected_mode: Option<SelectedMode>,
+    select: Option<Select>,
+    universal_transition: Option<UniversalTransition>,
     color_by: Option<ColorBy>,
     label: Option<Label>,
     dataset_index: Option<f64>,

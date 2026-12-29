@@ -47,6 +47,12 @@ variants. Roaming accepts `Roam`, and aspect preservation accepts `PreserveAspec
 their builders also accept booleans. These changes do not add readers for old
 callback formats or the old calendar shape.
 
+Saved Bar, Pie, Line, and Scatter options now read `select` as a typed object.
+Line and Scatter also read `selectedMode` and `universalTransition`. Values of
+the wrong type were previously ignored for these newly recognized fields and
+can now cause deserialization errors. For example, use an object such as
+`"select": {"itemStyle": {"color": "#e76f51"}}` in place of a numeric value.
+
 ## Configuration entry points
 
 | Capability | Rust entry points |
@@ -139,16 +145,23 @@ dropping it. There is no subscription registry or query/context overload.
 
 ## Switching between Bar and Pie in WASM
 
-Both series accept `selected_mode`. Use `false` to disable selection,
-`true` or `SelectedMode::Single` for one item, `SelectedMode::Multiple`
-for several items, and `SelectedMode::Series` to select the entire series.
-Selection state may reset when switching series types.
+Bar, Pie, Line, and Scatter accept `selected_mode`, `select`, and
+`universal_transition`. Use `false` to disable selection, `true` or
+`SelectedMode::Single` for one item, `SelectedMode::Multiple` for several
+items, and `SelectedMode::Series` to select the entire series. Set the
+selected appearance with `Select::new().item_style(...)` and enable selection
+separately through `selected_mode`. Selection state may reset when switching
+series types.
 
 Use the same series ID and matching data names in both views. Enable animation
 and universal transition on the incoming view. The example enables them in
 both views so either can be the target. For detailed `UniversalTransition::Options`,
 set `enabled: Some(true)` and supply any optional `series_key` (string or string
 array), `divide_shape` (`Clone` or `Split`), or `delay` (`JsFunction`).
+
+For Line, set `show_symbol(true)` and choose a visible symbol. Universal
+transition animates those data point markers. The connecting line follows
+its usual rendering behavior.
 
 `update` merges into the live chart. Set axis visibility explicitly on each
 switch so the axes disappear in Pie and return in Bar.
@@ -157,12 +170,13 @@ switch so the axes disappear in Pie and return in Bar.
 use charming::{
     Chart, WasmRenderer,
     component::Axis,
-    element::{AxisType, SelectedMode},
+    element::{AxisType, ItemStyle, Select, SelectedMode},
     series::{Bar, Pie},
 };
 
 fn fruit_chart(pie: bool) -> Chart {
     let data = vec![(8, "A"), (4, "B"), (5, "C")];
+    let select = Select::new().item_style(ItemStyle::new().color("#e76f51"));
     let chart = Chart::new()
         .animation(true)
         .animation_duration(0)
@@ -180,6 +194,7 @@ fn fruit_chart(pie: bool) -> Chart {
                 .id("fruit")
                 .data(data)
                 .selected_mode(SelectedMode::Multiple)
+                .select(select)
                 .universal_transition(true),
         )
     } else {
@@ -188,6 +203,7 @@ fn fruit_chart(pie: bool) -> Chart {
                 .id("fruit")
                 .data(data)
                 .selected_mode(SelectedMode::Multiple)
+                .select(select)
                 .universal_transition(true),
         )
     }

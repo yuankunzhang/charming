@@ -14,7 +14,7 @@ use charming::{
     },
     series::{
         Bar, Candlestick, Chord, ChordEdge, ChordNode, Custom, Line, LineEventTarget, Lines, Map,
-        MapData, Pie, ProgressiveChunkMode, Treemap, TreemapNode,
+        MapData, Pie, ProgressiveChunkMode, Scatter, Treemap, TreemapNode,
     },
     val,
 };
@@ -311,9 +311,31 @@ fn candlestick_options_roundtrip() {
 }
 
 #[test]
-fn bar_and_pie_keep_defaults_and_accept_boolean_options() {
-    let minimal = roundtrip(Chart::new().series(Bar::new()).series(Pie::new()));
-    assert_eq!(minimal["series"], json!([{"type": "bar"}, {"type": "pie"}]));
+fn series_interactions_keep_defaults_and_accept_boolean_options() {
+    let minimal = roundtrip(
+        Chart::new()
+            .series(Bar::new())
+            .series(Pie::new())
+            .series(Line::new())
+            .series(Scatter::new()),
+    );
+    assert_eq!(
+        minimal["series"],
+        json!([{"type": "bar"}, {"type": "pie"}, {"type": "line"}, {"type": "scatter"}])
+    );
+
+    let select = Select::new().item_style(ItemStyle::new().color("#e76f51"));
+    let styled = roundtrip(
+        Chart::new()
+            .series(Bar::new().select(select.clone()))
+            .series(Pie::new().select(select.clone()))
+            .series(Line::new().select(select.clone()))
+            .series(Scatter::new().select(select)),
+    );
+    for series in styled["series"].as_array().unwrap() {
+        assert_eq!(series["select"], json!({"itemStyle": {"color": "#e76f51"}}));
+        assert!(series.get("selectedMode").is_none());
+    }
 
     for enabled in [true, false] {
         let json = roundtrip(
@@ -329,6 +351,16 @@ fn bar_and_pie_keep_defaults_and_accept_boolean_options() {
                         .universal_transition(enabled)
                         .selected_offset(12)
                         .pad_angle(2.5),
+                )
+                .series(
+                    Line::new()
+                        .selected_mode(enabled)
+                        .universal_transition(enabled),
+                )
+                .series(
+                    Scatter::new()
+                        .selected_mode(enabled)
+                        .universal_transition(enabled),
                 ),
         );
         assert_eq!(
@@ -342,6 +374,8 @@ fn bar_and_pie_keep_defaults_and_accept_boolean_options() {
                     "selectedOffset": 12.0,
                     "padAngle": 2.5,
                 },
+                {"type": "line", "selectedMode": enabled, "universalTransition": enabled},
+                {"type": "scatter", "selectedMode": enabled, "universalTransition": enabled},
             ])
         );
     }
@@ -349,6 +383,7 @@ fn bar_and_pie_keep_defaults_and_accept_boolean_options() {
 
 #[test]
 fn selection_and_transition_use_native_json_shapes() {
+    let select = Select::new().item_style(ItemStyle::new().color("#e76f51"));
     for (mode, expected) in [
         (true.into(), json!(true)),
         (false.into(), json!(false)),
@@ -359,14 +394,19 @@ fn selection_and_transition_use_native_json_shapes() {
         let json = roundtrip(
             Chart::new()
                 .series(Candlestick::new().selected_mode(mode))
-                .series(Bar::new().selected_mode(mode))
-                .series(Pie::new().selected_mode(mode)),
+                .series(Bar::new().selected_mode(mode).select(select.clone()))
+                .series(Pie::new().selected_mode(mode).select(select.clone()))
+                .series(Line::new().selected_mode(mode).select(select.clone()))
+                .series(Scatter::new().selected_mode(mode).select(select.clone())),
         );
-        for index in 0..3 {
+        for index in 0..5 {
             assert_eq!(
                 json["series"][index]["selectedMode"], expected,
                 "series {index}"
             );
+        }
+        for series in &json["series"].as_array().unwrap()[1..] {
+            assert_eq!(series["select"], json!({"itemStyle": {"color": "#e76f51"}}));
         }
     }
 
@@ -387,9 +427,11 @@ fn selection_and_transition_use_native_json_shapes() {
             Chart::new()
                 .series(Candlestick::new().universal_transition(transition.clone()))
                 .series(Bar::new().universal_transition(transition.clone()))
-                .series(Pie::new().universal_transition(transition)),
+                .series(Pie::new().universal_transition(transition.clone()))
+                .series(Line::new().universal_transition(transition.clone()))
+                .series(Scatter::new().universal_transition(transition)),
         );
-        for index in 0..3 {
+        for index in 0..5 {
             assert_eq!(
                 json["series"][index]["universalTransition"], expected,
                 "series {index}"
@@ -399,7 +441,7 @@ fn selection_and_transition_use_native_json_shapes() {
 }
 
 #[test]
-fn bar_and_pie_transition_delay_keeps_its_callback_path() {
+fn series_transition_delay_keeps_each_callback_path() {
     let source = "function(index, count) { return index * 50; }";
     let transition = UniversalTransition::Options {
         enabled: Some(true),
@@ -409,13 +451,15 @@ fn bar_and_pie_transition_delay_keeps_its_callback_path() {
     };
     let chart = Chart::new()
         .series(Bar::new().universal_transition(transition.clone()))
-        .series(Pie::new().universal_transition(transition));
+        .series(Pie::new().universal_transition(transition.clone()))
+        .series(Line::new().universal_transition(transition.clone()))
+        .series(Scatter::new().universal_transition(transition));
     let json = roundtrip(chart);
     let script = serde_json::from_value::<Chart>(json.clone())
         .unwrap()
         .to_javascript()
         .unwrap();
-    for index in 0..2 {
+    for index in 0..4 {
         assert_eq!(
             json["series"][index]["universalTransition"],
             json!({
@@ -428,7 +472,7 @@ fn bar_and_pie_transition_delay_keeps_its_callback_path() {
         let path = format!(r#"option["series"][{index}]["universalTransition"]["delay"] = value;"#);
         assert!(script.contains(&path), "{path}");
     }
-    assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 2);
+    assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 4);
 }
 
 #[test]
@@ -527,6 +571,8 @@ fn candlestick_rejects_invalid_option_types() {
 #[test]
 fn selection_and_transition_reject_invalid_option_types() {
     for (field, value) in [
+        ("select", json!(42)),
+        ("select", json!({"itemStyle": {"color": 42}})),
         ("selectedMode", json!(1)),
         ("selectedMode", json!("all")),
         ("selectedMode", json!({"single": null})),
@@ -540,7 +586,7 @@ fn selection_and_transition_reject_invalid_option_types() {
         ),
         ("universalTransition", json!({"delay": "function() {}"})),
     ] {
-        for kind in ["candlestick", "bar", "pie"] {
+        for kind in ["candlestick", "bar", "pie", "line", "scatter"] {
             let mut series = json!({"type": kind});
             series[field] = value.clone();
             assert!(
