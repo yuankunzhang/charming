@@ -2,8 +2,8 @@ use crate::{
     datatype::{DataFrame, DataPoint},
     element::{
         AreaStyle, CoordinateSystem, DimensionEncode, Emphasis, ItemStyle, Label, LineStyle,
-        MarkArea, MarkLine, MarkPoint, Sampling, Step, Symbol, SymbolSize, Tooltip,
-        smoothness::Smoothness,
+        MarkArea, MarkLine, MarkPoint, Sampling, Select, SelectedMode, Step, Symbol, SymbolSize,
+        Tooltip, UniversalTransition, smoothness::Smoothness,
     },
 };
 use charming_macros::CharmingSetters;
@@ -27,6 +27,9 @@ pub struct Line {
     type_: String,
     id: Option<String>,
     name: Option<String>,
+    selected_mode: Option<SelectedMode>,
+    select: Option<Select>,
+    universal_transition: Option<UniversalTransition>,
     coordinate_system: Option<CoordinateSystem>,
     symbol: Option<Symbol>,
     symbol_size: Option<SymbolSize>,

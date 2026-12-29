@@ -9,10 +9,10 @@ use charming::{
     datatype::{Dataset, Source, Transform},
     element::{
         AnimationTime, AreaStyle, AxisLabel, AxisType, Color, DataBackground, Formatter, ItemStyle,
-        JsFunction, Label, SelectedMode, Symbol, SymbolSize, TextStyle, Tooltip,
+        JsFunction, Label, Select, SelectedMode, Symbol, SymbolSize, TextStyle, Tooltip,
         UniversalTransition,
     },
-    series::{Bar, Custom, Line, Pie},
+    series::{Bar, Custom, Line, Pie, Scatter},
 };
 use js_sys::{Promise, Reflect, eval, futures::JsFuture};
 use std::collections::HashMap;
@@ -50,8 +50,14 @@ fn read_back(chart: &Chart) -> Chart {
     serde_json::from_str(&serde_json::to_string(chart).unwrap()).unwrap()
 }
 
-fn fruit_chart(pie: bool, transition: UniversalTransition) -> Chart {
+const FRUIT_FILL: &str = "#2468ac";
+const FRUIT_SELECTED_FILL: &str = "#e76f51";
+
+fn fruit_chart(kind: &str, transition: UniversalTransition) -> Chart {
+    let show_axes = kind != "pie";
     let data = vec![(8, "A"), (4, "B"), (5, "C")];
+    let item_style = ItemStyle::new().color(FRUIT_FILL);
+    let select = Select::new().item_style(ItemStyle::new().color(FRUIT_SELECTED_FILL));
     let chart = Chart::new()
         .animation(true)
         .animation_duration(0)
@@ -60,62 +66,121 @@ fn fruit_chart(pie: bool, transition: UniversalTransition) -> Chart {
             Axis::new()
                 .type_(AxisType::Category)
                 .data(vec!["A", "B", "C"])
-                .show(!pie),
+                .show(show_axes),
         )
-        .y_axis(Axis::new().type_(AxisType::Value).show(!pie));
-    if pie {
-        chart.series(
-            Pie::new()
-                .id("fruit")
-                .data(data)
-                .selected_mode(SelectedMode::Multiple)
-                .universal_transition(transition),
-        )
-    } else {
-        chart.series(
+        .y_axis(Axis::new().type_(AxisType::Value).show(show_axes));
+    match kind {
+        "bar" => chart.series(
             Bar::new()
                 .id("fruit")
                 .data(data)
+                .item_style(item_style)
                 .selected_mode(SelectedMode::Multiple)
+                .select(select)
                 .universal_transition(transition),
-        )
+        ),
+        "pie" => chart.series(
+            Pie::new()
+                .id("fruit")
+                .data(data)
+                .item_style(item_style)
+                .selected_mode(SelectedMode::Multiple)
+                .select(select)
+                .universal_transition(transition),
+        ),
+        "line" => chart.series(
+            Line::new()
+                .id("fruit")
+                .data(data)
+                .show_symbol(true)
+                .symbol(Symbol::Circle)
+                .symbol_size(16.0)
+                .item_style(item_style)
+                .selected_mode(SelectedMode::Multiple)
+                .select(select)
+                .universal_transition(transition),
+        ),
+        "scatter" => chart.series(
+            Scatter::new()
+                .id("fruit")
+                .data(data)
+                .symbol(Symbol::Diamond)
+                .symbol_size(16.0)
+                .item_style(item_style)
+                .selected_mode(SelectedMode::Multiple)
+                .select(select)
+                .universal_transition(transition),
+        ),
+        _ => unreachable!("unexpected fruit series {kind}"),
     }
 }
 
 #[wasm_bindgen_test]
-fn bar_and_pie_select_multiple_data_items() {
+async fn series_select_and_restore_item_styles() {
     setup();
     let renderer = WasmRenderer::new(400, 300);
-    for (pie, kind) in [(false, "bar"), (true, "pie")] {
-        let chart = fruit_chart(pie, false.into()).animation(false);
+    let normal = FRUIT_FILL;
+    let selected = FRUIT_SELECTED_FILL;
+    for kind in ["bar", "pie", "line", "scatter"] {
+        let chart = fruit_chart(kind, false.into()).animation(false);
         let instance = renderer.render("chart", &chart).unwrap();
-        for index in [0, 2] {
-            instance
-                .dispatch_action(js(&format!(
-                    "({{type:'select',seriesIndex:0,dataIndex:{index}}})"
-                )))
-                .unwrap();
+        for (action, items, indices, fills) in [
+            ("initial", [].as_slice(), [].as_slice(), [normal; 3]),
+            ("select", &[0, 2], &[0, 2], [selected, normal, selected]),
+            ("unselect", &[0], &[2], [normal, normal, selected]),
+            ("unselect", &[2], &[], [normal; 3]),
+        ] {
+            for index in items {
+                instance
+                    .dispatch_action(js(&format!(
+                        "({{type:'{action}',seriesIndex:0,dataIndex:{index}}})"
+                    )))
+                    .unwrap();
+            }
+            // ECharts applies selected styles on animation frames after dispatch.
+            JsFuture::from(
+                js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                    .unchecked_into::<Promise>(),
+            )
+            .await
+            .unwrap();
+            let state = js(r#"
+                (() => {
+                    const chart = echarts.getInstanceByDom(document.getElementById('chart'));
+                    const series = chart.getModel().getSeriesByIndex(0);
+                    const data = series.getData();
+                    const fills = [0, 1, 2].map(i => {
+                        const item = data.getItemGraphicEl(i);
+                        return (item.type === 'group' ? item.childAt(0) : item).style.fill;
+                    });
+                    return JSON.stringify([series.getSelectedDataIndices(), fills]);
+                })()
+            "#);
+            let expected = serde_json::json!([indices, fills]).to_string();
+            assert_eq!(
+                state.as_string().as_deref(),
+                Some(expected.as_str()),
+                "{kind} {action} {items:?}"
+            );
         }
-        let selected = js(r#"
-            (() => {
-                const chart = echarts.getInstanceByDom(document.getElementById('chart'));
-                return JSON.stringify(chart.getModel().getSeriesByIndex(0).getSelectedDataIndices());
-            })()
-        "#);
         instance.dispose().unwrap();
-        assert_eq!(selected.as_string().as_deref(), Some("[0,2]"), "{kind}");
     }
 }
 
 #[wasm_bindgen_test]
-fn bar_and_pie_transition_requires_enabled_target_in_both_directions() {
+fn series_transition_requires_enabled_target_in_both_directions() {
     setup();
     let renderer = WasmRenderer::new(400, 300);
-    for (target_pie, target_kind) in [(true, "pie"), (false, "bar")] {
+    for (source_kind, target_kind) in [
+        ("bar", "pie"),
+        ("pie", "bar"),
+        ("line", "scatter"),
+        ("scatter", "line"),
+    ] {
         for target_enabled in [false, true] {
-            let source = fruit_chart(!target_pie, (!target_enabled).into());
+            let source = fruit_chart(source_kind, (!target_enabled).into());
             let target = fruit_chart(
-                target_pie,
+                target_kind,
                 UniversalTransition::Options {
                     enabled: Some(target_enabled),
                     series_key: None,
@@ -142,16 +207,20 @@ fn bar_and_pie_transition_requires_enabled_target_in_both_directions() {
             update.unwrap();
             let expected = format!(
                 r#"[["{target_kind}"],[{show}],[{show}]]"#,
-                show = !target_pie
+                show = target_kind != "pie"
             );
-            assert_eq!(view.as_string().as_deref(), Some(expected.as_str()));
+            assert_eq!(
+                view.as_string().as_deref(),
+                Some(expected.as_str()),
+                "{source_kind} to {target_kind}"
+            );
             assert!(
                 if target_enabled {
                     calls > 0.0
                 } else {
                     calls == 0.0
                 },
-                "target {target_kind}, transition enabled={target_enabled}, delay calls={calls}"
+                "{source_kind} to {target_kind}, transition enabled={target_enabled}, delay calls={calls}"
             );
         }
     }

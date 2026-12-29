@@ -33,12 +33,15 @@
 - Extend shared `MarkPoint` options with symbol rotation, aspect preservation,
   silence, and animation. Rotation, duration, and delay accept numbers or
   `JsFunction`. Initial and update easing use the `Easing` enum.
-- Add shared selection modes and universal transitions to Bar and Pie. See
-  the [WASM switching example](docs/echarts6.md#switching-between-bar-and-pie-in-wasm).
+- Bar, Pie, Line, and Scatter share selection modes, selected item styles,
+  and universal transitions for visible data points. See the
+  [WASM switching example](docs/echarts6.md#switching-between-bar-and-pie-in-wasm).
   `Pie::selected_mode` now accepts `Into<SelectedMode>`. Direct boolean calls
   and boolean JSON still work. Convert generic arguments or wrappers that
   implement only `Into<bool>` to an explicit `bool` before calling the setter.
-  Deserialization now rejects invalid values for newly recognized options.
+  Saved JSON can now fail to deserialize if previously ignored options have
+  invalid values. This includes `select` on all four series and
+  `selectedMode` or `universalTransition` on Line and Scatter.
 
 ## 0.7.0
 
