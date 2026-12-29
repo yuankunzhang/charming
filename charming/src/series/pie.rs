@@ -1,6 +1,9 @@
 use crate::{
     datatype::{CompositeValue, DataFrame, DataPoint},
-    element::{ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, LabelLine, Tooltip},
+    element::{
+        ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, LabelLine, SelectedMode, Tooltip,
+        UniversalTransition,
+    },
 };
 use charming_macros::CharmingSetters;
 use serde::{Deserialize, Serialize};
@@ -40,8 +43,9 @@ pub struct Pie {
     coordiate_system: Option<CoordinateSystem>,
     geo_index: Option<f64>,
     calendar_index: Option<f64>,
-    selected_mode: Option<bool>,
+    selected_mode: Option<SelectedMode>,
     selected_offset: Option<f64>,
+    universal_transition: Option<UniversalTransition>,
     clockwise: Option<bool>,
     avoid_label_overlap: Option<bool>,
     start_angle: Option<f64>,
