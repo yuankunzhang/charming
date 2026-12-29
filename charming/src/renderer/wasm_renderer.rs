@@ -131,6 +131,13 @@ impl WasmRenderer {
 }
 
 impl Echarts {
+    /// Dispose of this chart and release its container for a fresh render.
+    /// All handles to the same instance become invalid. JavaScript exceptions
+    /// are returned as [`EchartsError::WasmError`].
+    pub fn dispose(&self) -> Result<(), EchartsError> {
+        self.dispose_raw().map_err(wasm_error)
+    }
+
     /// Resize this live chart, returning synchronous serialization or JavaScript errors.
     pub fn resize(&self, chart_size: ChartResize) -> Result<(), EchartsError> {
         let options =
@@ -394,8 +401,8 @@ extern "C" {
     fn unbind_event(this: &Echarts, event: &str, handler: &js_sys::Function)
     -> Result<(), JsValue>;
 
-    #[wasm_bindgen(catch, method)]
-    fn dispose(this: &Echarts) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, method, js_name = dispose)]
+    fn dispose_raw(this: &Echarts) -> Result<(), JsValue>;
 
     #[wasm_bindgen(catch, method, js_name = resize)]
     fn resize_raw(this: &Echarts, opts: JsValue) -> Result<(), JsValue>;
