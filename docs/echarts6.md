@@ -228,6 +228,22 @@ instance.update(&fruit_chart(false))?;
 instance.dispose()?;
 ```
 
+## Preserving selection when reordering data
+
+In ECharts 6.1.0, reordering the same uniquely named items in a series with
+`SelectedMode::Multiple` through `update` can preserve the correct highlights.
+A subsequent selection can still report stale indices for previously selected
+items in `selectchanged.selected[].dataIndex` (see
+[Apache ECharts #22143](https://github.com/apache/echarts/issues/22143)).
+
+Keep the data order stable when possible. If you need to reorder it, save the
+selected items' stable business IDs before updating. Call
+`instance.replace(&complete_chart)?` with the full chart configuration in the
+new order. Find the new index of each saved ID that is still present and use
+`dispatch_action` to send `select` actions for those indices in the target
+series. A full replacement can reset other interactive state, and restoring
+selection can trigger additional `selectchanged` callbacks.
+
 ## Controlling animation by series
 
 Bar, Pie, Line, and Scatter can set `animation` and `animation_threshold` per
