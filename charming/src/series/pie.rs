@@ -39,8 +39,7 @@ pub struct Pie {
     name: Option<String>,
     color_by: Option<ColorBy>,
     legend_hover_link: Option<bool>,
-    #[serde(rename = "coordinateSystem")]
-    coordiate_system: Option<CoordinateSystem>,
+    coordinate_system: Option<CoordinateSystem>,
     geo_index: Option<f64>,
     calendar_index: Option<f64>,
     selected_mode: Option<SelectedMode>,

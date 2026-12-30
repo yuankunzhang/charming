@@ -207,6 +207,16 @@ fn series_dispatch_time_dictionary_and_accessibility_preserve_new_branches() {
 }
 
 #[test]
+fn pie_coordinate_system_keeps_the_existing_json_key() {
+    let json =
+        roundtrip(Chart::new().series(Pie::new().coordinate_system(CoordinateSystem::Calendar)));
+    assert_eq!(
+        json["series"][0],
+        json!({"type": "pie", "coordinateSystem": "calendar"})
+    );
+}
+
+#[test]
 fn candlestick_omits_unset_options_and_ignores_old_coordinate_key() {
     let minimal = json!({"type": "candlestick"});
     let built = roundtrip(Chart::new().series(Candlestick::new()));
