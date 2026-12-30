@@ -42,6 +42,12 @@
   Saved JSON can now fail to deserialize if previously ignored options have
   invalid values. This includes `select` on all four series and
   `selectedMode` or `universalTransition` on Line and Scatter.
+- Add per-series animation, thresholds, and initial and update durations, delays,
+  and easing to Bar, Pie, Line, and Scatter. Unset fields stay omitted from JSON.
+  Previously ignored values can now fail deserialization, including unknown
+  easing names, custom `cubic-bezier(...)` strings, and bare function strings.
+  Valid function objects in duration and delay fields can now execute during
+  rendering. See [series animation](docs/echarts6.md#controlling-animation-by-series).
 
 ## 0.7.0
 

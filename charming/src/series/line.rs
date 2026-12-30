@@ -1,9 +1,9 @@
 use crate::{
     datatype::{DataFrame, DataPoint},
     element::{
-        AreaStyle, CoordinateSystem, DimensionEncode, Emphasis, ItemStyle, Label, LineStyle,
-        MarkArea, MarkLine, MarkPoint, Sampling, Select, SelectedMode, Step, Symbol, SymbolSize,
-        Tooltip, UniversalTransition, smoothness::Smoothness,
+        AnimationTime, AreaStyle, CoordinateSystem, DimensionEncode, Easing, Emphasis, ItemStyle,
+        Label, LineStyle, MarkArea, MarkLine, MarkPoint, Sampling, Select, SelectedMode, Step,
+        Symbol, SymbolSize, Tooltip, UniversalTransition, smoothness::Smoothness,
     },
 };
 use charming_macros::CharmingSetters;
@@ -30,6 +30,14 @@ pub struct Line {
     selected_mode: Option<SelectedMode>,
     select: Option<Select>,
     universal_transition: Option<UniversalTransition>,
+    animation: Option<bool>,
+    animation_threshold: Option<f64>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<Easing>,
+    animation_delay: Option<AnimationTime>,
+    animation_duration_update: Option<AnimationTime>,
+    animation_easing_update: Option<Easing>,
+    animation_delay_update: Option<AnimationTime>,
     coordinate_system: Option<CoordinateSystem>,
     symbol: Option<Symbol>,
     symbol_size: Option<SymbolSize>,

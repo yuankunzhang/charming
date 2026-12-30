@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     datatype::{CompositeValue, DataFrame, DataPoint},
     element::{
-        BackgroundStyle, ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, MarkLine, Sampling,
-        Select, SelectedMode, Tooltip, UniversalTransition,
+        AnimationTime, BackgroundStyle, ColorBy, CoordinateSystem, Easing, Emphasis, ItemStyle,
+        Label, MarkLine, Sampling, Select, SelectedMode, Tooltip, UniversalTransition,
     },
 };
 
@@ -30,6 +30,14 @@ pub struct Bar {
     selected_mode: Option<SelectedMode>,
     select: Option<Select>,
     universal_transition: Option<UniversalTransition>,
+    animation: Option<bool>,
+    animation_threshold: Option<f64>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<Easing>,
+    animation_delay: Option<AnimationTime>,
+    animation_duration_update: Option<AnimationTime>,
+    animation_easing_update: Option<Easing>,
+    animation_delay_update: Option<AnimationTime>,
     coordinate_system: Option<CoordinateSystem>,
     x_axis_index: Option<f64>,
     y_axis_index: Option<f64>,

@@ -1,8 +1,8 @@
 use crate::{
     datatype::{DataFrame, DataPoint},
     element::{
-        ColorBy, CoordinateSystem, DimensionEncode, Emphasis, ItemStyle, Label, MarkArea, MarkLine,
-        Select, SelectedMode, Symbol, SymbolSize, UniversalTransition,
+        AnimationTime, ColorBy, CoordinateSystem, DimensionEncode, Easing, Emphasis, ItemStyle,
+        Label, MarkArea, MarkLine, Select, SelectedMode, Symbol, SymbolSize, UniversalTransition,
     },
 };
 use charming_macros::CharmingSetters;
@@ -39,6 +39,14 @@ pub struct Scatter {
     selected_mode: Option<SelectedMode>,
     select: Option<Select>,
     universal_transition: Option<UniversalTransition>,
+    animation: Option<bool>,
+    animation_threshold: Option<f64>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<Easing>,
+    animation_delay: Option<AnimationTime>,
+    animation_duration_update: Option<AnimationTime>,
+    animation_easing_update: Option<Easing>,
+    animation_delay_update: Option<AnimationTime>,
     color_by: Option<ColorBy>,
     label: Option<Label>,
     dataset_index: Option<f64>,

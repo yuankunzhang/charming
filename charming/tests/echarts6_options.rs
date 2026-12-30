@@ -7,10 +7,11 @@ use charming::{
     datatype::DataPointItem,
     dim,
     element::{
-        AxisLabel, AxisType, Blur, BlurScope, CoordinateSystem, CoordinateSystemUsage, Cursor,
-        DimensionEncode, DivideShape, Easing, Emphasis, Formatter, ItemStyle, JsFunction, MarkArea,
-        MarkAreaData, MarkLine, MarkLineVariant, MarkPoint, Select, SelectedMode, SeriesKey,
-        TimeFormatterEntry, TimeFormatterValue, TimeUnit, UniversalTransition,
+        AnimationTime, AxisLabel, AxisType, Blur, BlurScope, CoordinateSystem,
+        CoordinateSystemUsage, Cursor, DimensionEncode, DivideShape, Easing, Emphasis, Formatter,
+        ItemStyle, JsFunction, MarkArea, MarkAreaData, MarkLine, MarkLineVariant, MarkPoint,
+        Select, SelectedMode, SeriesKey, TimeFormatterEntry, TimeFormatterValue, TimeUnit,
+        UniversalTransition,
     },
     series::{
         Bar, Candlestick, Chord, ChordEdge, ChordNode, Custom, Line, LineEventTarget, Lines, Map,
@@ -473,6 +474,134 @@ fn series_transition_delay_keeps_each_callback_path() {
         assert!(script.contains(&path), "{path}");
     }
     assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 4);
+}
+
+#[test]
+fn series_animation_options_roundtrip_and_keep_callback_paths() {
+    let source = "function(index) { return (index ?? 0) * 10; }";
+    let kinds = ["bar", "pie", "line", "scatter"];
+    let time_fields = [
+        "animationDuration",
+        "animationDelay",
+        "animationDurationUpdate",
+        "animationDelayUpdate",
+    ];
+    for callbacks in [false, true] {
+        let time = |number: i32| -> AnimationTime {
+            if callbacks {
+                JsFunction::from(source).into()
+            } else {
+                number.into()
+            }
+        };
+        let json = roundtrip(
+            Chart::new()
+                .series(
+                    Bar::new()
+                        .animation(callbacks)
+                        .animation_threshold(0)
+                        .animation_duration(time(800))
+                        .animation_easing(Easing::Linear)
+                        .animation_delay(time(0))
+                        .animation_duration_update(time(300))
+                        .animation_easing_update(Easing::QuadraticOut)
+                        .animation_delay_update(time(10)),
+                )
+                .series(
+                    Pie::new()
+                        .animation(callbacks)
+                        .animation_threshold(0)
+                        .animation_duration(time(800))
+                        .animation_easing(Easing::Linear)
+                        .animation_delay(time(0))
+                        .animation_duration_update(time(300))
+                        .animation_easing_update(Easing::QuadraticOut)
+                        .animation_delay_update(time(10)),
+                )
+                .series(
+                    Line::new()
+                        .animation(callbacks)
+                        .animation_threshold(0)
+                        .animation_duration(time(800))
+                        .animation_easing(Easing::Linear)
+                        .animation_delay(time(0))
+                        .animation_duration_update(time(300))
+                        .animation_easing_update(Easing::QuadraticOut)
+                        .animation_delay_update(time(10)),
+                )
+                .series(
+                    Scatter::new()
+                        .animation(callbacks)
+                        .animation_threshold(0)
+                        .animation_duration(time(800))
+                        .animation_easing(Easing::Linear)
+                        .animation_delay(time(0))
+                        .animation_duration_update(time(300))
+                        .animation_easing_update(Easing::QuadraticOut)
+                        .animation_delay_update(time(10)),
+                ),
+        );
+        let script = serde_json::from_value::<Chart>(json.clone())
+            .unwrap()
+            .to_javascript()
+            .unwrap();
+        for (index, kind) in kinds.into_iter().enumerate() {
+            let mut expected = json!({
+                "type": kind,
+                "animation": callbacks,
+                "animationThreshold": 0.0,
+                "animationEasing": "linear",
+                "animationEasingUpdate": "quadraticOut",
+            });
+            for (field, number) in time_fields.into_iter().zip([800.0, 0.0, 300.0, 10.0]) {
+                expected[field] = if callbacks {
+                    json!({"type": "function", "source": source})
+                } else {
+                    json!(number)
+                };
+                let path = format!(r#"option["series"][{index}]["{field}"] = value;"#);
+                assert_eq!(script.contains(&path), callbacks, "{kind}.{field}");
+            }
+            assert_eq!(json["series"][index], expected);
+        }
+        let expected_calls = if callbacks { 16 } else { 0 };
+        assert_eq!(
+            script.matches(&format!("(\n{source}\n),")).count(),
+            expected_calls
+        );
+    }
+}
+
+#[test]
+fn series_animation_rejects_invalid_option_types() {
+    for kind in ["bar", "pie", "line", "scatter"] {
+        for (field, value) in [
+            ("animation", json!("false")),
+            ("animationThreshold", json!("3")),
+            ("animationDuration", json!("function() {}")),
+            (
+                "animationDelay",
+                json!({"type": "callback", "source": "function() {}"}),
+            ),
+            ("animationDurationUpdate", json!("function() {}")),
+            (
+                "animationDelayUpdate",
+                json!({"type": "callback", "source": "function() {}"}),
+            ),
+            ("animationEasing", json!("unknown")),
+            (
+                "animationEasingUpdate",
+                json!("cubic-bezier(0.25, 0.1, 0.25, 1)"),
+            ),
+        ] {
+            let mut series = json!({"type": kind});
+            series[field] = value.clone();
+            assert!(
+                serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
+                "{kind}.{field}: {value}"
+            );
+        }
+    }
 }
 
 #[test]

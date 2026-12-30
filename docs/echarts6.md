@@ -53,6 +53,15 @@ the wrong type were previously ignored for these newly recognized fields and
 can now cause deserialization errors. For example, use an object such as
 `"select": {"itemStyle": {"color": "#e76f51"}}` in place of a numeric value.
 
+Bar, Pie, Line, and Scatter also read series animation options. Saved values
+that previously went unread can now cause deserialization errors. Use a boolean
+for `animation`, a number for `animationThreshold`, and numbers or
+`{"type":"function","source":"..."}` objects for durations and delays. Use an
+`Easing` enum name in camel case, such as `"quadraticOut"`, for
+`animationEasing` and `animationEasingUpdate`. Unknown names and custom
+`cubic-bezier(...)` strings are rejected on these series. Use only trusted
+JavaScript source, since valid function objects can now execute during rendering.
+
 ## Configuration entry points
 
 | Capability | Rust entry points |
@@ -218,6 +227,44 @@ instance.update(&fruit_chart(false))?;
 // On unmount.
 instance.dispose()?;
 ```
+
+## Controlling animation by series
+
+Bar, Pie, Line, and Scatter can set `animation` and `animation_threshold` per
+series. Use `animation_duration`, `animation_easing`, and `animation_delay`
+for the initial render and the corresponding `_update` methods for updates.
+Durations and delays take milliseconds or a `JsFunction`. This chart animates
+the bars while the reference line updates immediately.
+
+```rust
+use charming::{
+    Chart,
+    component::Axis,
+    element::{AxisType, Easing},
+    series::{Bar, Line},
+};
+
+let chart = Chart::new()
+    .x_axis(Axis::new().type_(AxisType::Category).data(vec!["A", "B", "C"]))
+    .y_axis(Axis::new().type_(AxisType::Value))
+    .series(
+        Bar::new()
+            .animation(true)
+            .animation_duration(800)
+            .animation_easing(Easing::CubicOut)
+            .animation_duration_update(300)
+            .animation_easing_update(Easing::QuadraticOut)
+            .data(vec![10, 20, 30]),
+    )
+    .series(Line::new().animation(false).data(vec![15, 25, 35]));
+```
+
+Charming omits unset fields and passes explicit settings through to ECharts.
+Pie has its own animation defaults. Line can still animate its markers when the
+data count exceeds the threshold on the initial render. Line callbacks can
+receive `null` or `undefined` instead of a data index, and updates can invoke
+initial animation callbacks as well. Universal transitions require a positive
+effective update duration on the incoming series.
 
 ## Engine behavior to review
 
