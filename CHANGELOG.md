@@ -2,10 +2,15 @@
 
 ## Unreleased
 
-- Breaking WASM API: move live chart operations from `WasmRenderer` onto
-  `Echarts`. Replace both resize entry points with fallible typed `resize`.
-  `ChartResize::silent` is now `Option<bool>`. Omit it to inherit a pending
-  update's event setting. `ChartResize::new` still accepts a `bool`.
+- **Breaking WASM API.** Move live chart operations from `WasmRenderer` onto
+  `Echarts` and replace both resize entry points with fallible typed `resize`
+  ([#238](https://github.com/yuankunzhang/charming/pull/238)).
+  `ChartResize::width` and `height` change from `u32` to `Option<ResizeDimension>`.
+  `ChartResize::default()` keeps the current sizing mode, while `auto()`
+  sizes both dimensions to the container. `silent` is now `Option<bool>`.
+  Use `Some(true)` to suppress events, `Some(false)` to allow them, or `None`
+  to inherit a pending update's event setting. `animation: None` is omitted.
+  `ChartResize::new` keeps its signature.
 - Render directly into a caller-provided DOM element without requiring an ID.
   Repeated renders merge options into the target's existing instance and
   reject instances associated with a different element.
@@ -16,11 +21,24 @@
 - Add `Echarts::dispose()` to release a live WASM chart and reuse its container
   for a fresh chart. Disposal invalidates all handles to the same instance
   ([#217](https://github.com/yuankunzhang/charming/pull/217)).
+- Read `title` and `grid` as single objects or arrays and serialize nonempty
+  values as arrays. `legend.data` can mix strings and objects. Strings become
+  objects with `name`. Axis `data: null` is treated as empty and omitted
+  ([#222](https://github.com/yuankunzhang/charming/pull/222)).
+- Add `Pie::pad_angle` for spacing between slices in degrees. JSON uses a
+  numeric `padAngle` and preserves an explicit zero
+  ([#223](https://github.com/yuankunzhang/charming/pull/223)).
+- Add `VisualMap::text` for endpoint labels. JSON preserves the string array
+  in order, including an explicit empty array
+  ([#234](https://github.com/yuankunzhang/charming/pull/234)).
+  Both `padAngle` and `text` are omitted when absent or `null`.
+- **Breaking Rust API.** Rename `coordiate_system` to `coordinate_system` on `Pie`
+  and `Candlestick` ([#206](https://github.com/yuankunzhang/charming/pull/206)
+  for `Candlestick`). Pie JSON continues to use `coordinateSystem`. Rename
+  `coordiateSystem` in saved candlestick JSON to `coordinateSystem` because
+  the old key is silently ignored.
 - Complete candlestick options for coordinates, widths, interaction states,
-  large and progressive rendering, data mapping, markers, layering, and animation
-  ([#206](https://github.com/yuankunzhang/charming/pull/206)). Replace
-  `Candlestick::coordiate_system(...)` with `Candlestick::coordinate_system(...)`
-  and rename `coordiateSystem` to `coordinateSystem` in saved candlestick JSON.
+  large and progressive rendering, data mapping, markers, layering, and animation.
   Axis IDs are strings. Use `data` or `box` for `coordinateSystemUsage`,
   `CompositeValue` for `coord`, `Dimension` objects for `dimensions`, and numbers
   or percentage strings for all three bar widths. `progressiveChunkMode` takes
@@ -33,21 +51,29 @@
 - Extend shared `MarkPoint` options with symbol rotation, aspect preservation,
   silence, and animation. Rotation, duration, and delay accept numbers or
   `JsFunction`. Initial and update easing use the `Easing` enum.
-- Bar, Pie, Line, and Scatter share selection modes, selected item styles,
-  and universal transitions for visible data points. See the
+- Add `select` styles and `universalTransition` for visible data points on Bar,
+  Pie, Line, and Scatter, and add `selectedMode` on Bar, Line, and Scatter
+  ([#239](https://github.com/yuankunzhang/charming/pull/239),
+  [#240](https://github.com/yuankunzhang/charming/pull/240)). See the
   [WASM switching example](docs/echarts6.md#switching-between-bar-and-pie-in-wasm).
   `Pie::selected_mode` now accepts `Into<SelectedMode>`. Direct boolean calls
   and boolean JSON still work. Convert generic arguments or wrappers that
   implement only `Into<bool>` to an explicit `bool` before calling the setter.
-  Saved JSON can now fail to deserialize if previously ignored options have
-  invalid values. This includes `select` on all four series and
-  `selectedMode` or `universalTransition` on Line and Scatter.
 - Add per-series animation, thresholds, and initial and update durations, delays,
-  and easing to Bar, Pie, Line, and Scatter. Unset fields stay omitted from JSON.
-  Previously ignored values can now fail deserialization, including unknown
-  easing names, custom `cubic-bezier(...)` strings, and bare function strings.
-  Valid function objects in duration and delay fields can now execute during
-  rendering. See [series animation](docs/echarts6.md#controlling-animation-by-series).
+  and easing to Bar, Pie, Line, and Scatter
+  ([#241](https://github.com/yuankunzhang/charming/pull/241)). Unset fields stay
+  omitted from JSON. See [series animation](docs/echarts6.md#controlling-animation-by-series).
+- Previously ignored values can now fail deserialization if they are invalid
+  for the new fields. Check `padAngle`, visual map `text`, the new selection,
+  transition and animation options, and new Candlestick and shared `MarkPoint`
+  fields such as `barWidth` and `symbolRotate`. Animation easing on Bar, Pie,
+  Line, and Scatter rejects unknown names and custom `cubic-bezier(...)`
+  strings.
+  When supplying a function for a new callback-capable field in saved JSON, use
+  a tagged `{"type":"function","source":"..."}` object. Bare function strings
+  are rejected. Numeric values still work for animation durations and delays
+  and for `markPoint.symbolRotate`. Use only trusted source for functions there
+  and `universalTransition.delay`, since they can execute during rendering.
 
 ## 0.7.0
 
