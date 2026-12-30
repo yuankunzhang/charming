@@ -1,8 +1,8 @@
 use crate::{
     datatype::{CompositeValue, DataFrame, DataPoint},
     element::{
-        ColorBy, CoordinateSystem, Emphasis, ItemStyle, Label, LabelLine, Select, SelectedMode,
-        Tooltip, UniversalTransition,
+        AnimationTime, ColorBy, CoordinateSystem, Easing, Emphasis, ItemStyle, Label, LabelLine,
+        Select, SelectedMode, Tooltip, UniversalTransition,
     },
 };
 use charming_macros::CharmingSetters;
@@ -47,6 +47,14 @@ pub struct Pie {
     select: Option<Select>,
     selected_offset: Option<f64>,
     universal_transition: Option<UniversalTransition>,
+    animation: Option<bool>,
+    animation_threshold: Option<f64>,
+    animation_duration: Option<AnimationTime>,
+    animation_easing: Option<Easing>,
+    animation_delay: Option<AnimationTime>,
+    animation_duration_update: Option<AnimationTime>,
+    animation_easing_update: Option<Easing>,
+    animation_delay_update: Option<AnimationTime>,
     clockwise: Option<bool>,
     avoid_label_overlap: Option<bool>,
     start_angle: Option<f64>,

@@ -226,6 +226,110 @@ fn series_transition_requires_enabled_target_in_both_directions() {
     }
 }
 
+#[wasm_bindgen_test]
+fn series_animation_overrides_chart_settings() {
+    setup();
+    let renderer = WasmRenderer::new(400, 300);
+    let reset_calls = "globalThis.fruitAnimationCalls = [0, 0, 0, 0];";
+    let calls = || {
+        let counts = js("globalThis.fruitAnimationCalls").unchecked_into::<js_sys::Array>();
+        [0, 1, 2, 3].map(|index| counts.get(index).as_f64().unwrap())
+    };
+
+    for kind in ["bar", "pie", "line", "scatter"] {
+        for (global_animation, global_threshold, series_animation, series_threshold) in
+            [(false, 1, true, 3), (true, 3, false, 3), (true, 3, true, 2)]
+        {
+            let chart = |values: [i32; 3]| -> Chart {
+                let data: Vec<_> = ["A", "B", "C"]
+                    .into_iter()
+                    .zip(values)
+                    .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                    .collect();
+                let mut series = serde_json::json!({
+                    "type": kind,
+                    "id": "fruit",
+                    "data": data,
+                    "animation": series_animation,
+                    "animationThreshold": series_threshold,
+                });
+                match kind {
+                    "line" => {
+                        series["showSymbol"] = serde_json::json!(true);
+                        series["symbol"] = serde_json::json!("circle");
+                        series["symbolSize"] = serde_json::json!(16);
+                    }
+                    "scatter" => {
+                        series["symbol"] = serde_json::json!("diamond");
+                        series["symbolSize"] = serde_json::json!(16);
+                    }
+                    _ => {}
+                }
+                for (index, (field, milliseconds)) in [
+                    ("animationDuration", 500),
+                    ("animationDelay", 10),
+                    ("animationDurationUpdate", 500),
+                    ("animationDelayUpdate", 10),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    series[field] = serde_json::json!(JsFunction::from(format!(
+                        "function() {{ globalThis.fruitAnimationCalls[{index}]++; return {milliseconds}; }}"
+                    )));
+                }
+                let show_axes = kind != "pie";
+                serde_json::from_value(serde_json::json!({
+                    "animation": global_animation,
+                    "animationThreshold": global_threshold,
+                    "xAxis": {"type": "category", "data": ["A", "B", "C"], "show": show_axes},
+                    "yAxis": {"type": "value", "min": 0, "max": 10, "show": show_axes},
+                    "series": [series],
+                }))
+                .unwrap()
+            };
+            let initial = chart([8, 4, 5]);
+            let updated = chart([3, 8, 9]);
+            js(reset_calls);
+            let instance = renderer.render("chart", &initial).unwrap();
+            let initial_calls = calls();
+            js(reset_calls);
+            let update = instance.update(&updated);
+            let update_calls = calls();
+            let dispose = instance.dispose();
+            js("delete globalThis.fruitAnimationCalls;");
+            update.unwrap();
+            dispose.unwrap();
+
+            if !series_animation {
+                assert_eq!(
+                    initial_calls, [0.0; 4],
+                    "{kind}: animation disabled at render"
+                );
+                assert_eq!(
+                    update_calls, [0.0; 4],
+                    "{kind}: animation disabled at update"
+                );
+            } else if series_threshold == 3 {
+                assert!(
+                    initial_calls[..2].iter().all(|&count| count > 0.0),
+                    "{kind}: initial animation callbacks {initial_calls:?}"
+                );
+                assert!(
+                    update_calls[2..].iter().all(|&count| count > 0.0),
+                    "{kind}: update animation callbacks {update_calls:?}"
+                );
+            } else {
+                assert_eq!(
+                    update_calls[2..],
+                    [0.0; 2],
+                    "{kind}: update callbacks above the series threshold"
+                );
+            }
+        }
+    }
+}
+
 fn assert_executed(instance: &JsValue) {
     Reflect::set(&js_sys::global(), &"instance".into(), instance).unwrap();
     assert_eq!(
