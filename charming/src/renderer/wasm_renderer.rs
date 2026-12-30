@@ -16,6 +16,22 @@ pub struct WasmRenderer {
     width: Option<u32>,
     height: Option<u32>,
     locale: Option<String>,
+    renderer: Option<Renderer>,
+}
+
+/// Rendering backend used when creating a browser chart.
+pub enum Renderer {
+    Canvas,
+    Svg,
+}
+
+impl Renderer {
+    fn as_str(&self) -> &str {
+        match self {
+            Renderer::Canvas => "canvas",
+            Renderer::Svg => "svg",
+        }
+    }
 }
 
 impl WasmRenderer {
@@ -25,7 +41,15 @@ impl WasmRenderer {
             locale: None,
             width: Some(width),
             height: Some(height),
+            renderer: None,
         }
+    }
+
+    /// Override automatic renderer selection for new instances.
+    /// Existing instances keep their renderer.
+    pub fn renderer(mut self, renderer: Renderer) -> Self {
+        self.renderer = Some(renderer);
+        self
     }
 
     pub fn new_opt(width: Option<u32>, height: Option<u32>) -> Self {
@@ -34,6 +58,7 @@ impl WasmRenderer {
             locale: None,
             width,
             height,
+            renderer: None,
         }
     }
 
@@ -106,9 +131,12 @@ impl WasmRenderer {
                 width: self.width,
                 height: self.height,
                 locale: self.locale.as_deref(),
-                renderer: match chart.save_as_image_type() {
-                    Some(SaveAsImageType::Svg) => "svg",
-                    _ => "canvas",
+                renderer: match self.renderer.as_ref() {
+                    Some(renderer) => renderer.as_str(),
+                    None => match chart.save_as_image_type() {
+                        Some(SaveAsImageType::Svg) => "svg",
+                        _ => "canvas",
+                    },
                 },
             })
             .map_err(|error| EchartsError::WasmError(error.to_string()))?,

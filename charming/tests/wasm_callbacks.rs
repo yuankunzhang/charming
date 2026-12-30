@@ -1,7 +1,7 @@
 #![cfg(all(target_arch = "wasm32", feature = "wasm"))]
 
 use charming::{
-    Chart, ChartResize, EchartsError, ResizeDimension, WasmRenderer,
+    Chart, ChartResize, EchartsError, Renderer, ResizeDimension, WasmRenderer,
     component::{
         Axis, DataZoom, DataZoomType, Feature, Grid, Legend, RangeMode, SaveAsImage,
         SaveAsImageType, Title, Toolbox,
@@ -48,6 +48,59 @@ fn chart() -> Chart {
 
 fn read_back(chart: &Chart) -> Chart {
     serde_json::from_str(&serde_json::to_string(chart).unwrap()).unwrap()
+}
+
+#[wasm_bindgen_test]
+fn renderer_selection_and_instance_reuse() {
+    setup();
+    let element = web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .get_element_by_id("chart")
+        .unwrap();
+    for (choice, svg_export, expected) in [
+        (Some(Renderer::Svg), false, "svg"),
+        (Some(Renderer::Canvas), true, "canvas"),
+        (None, false, "canvas"),
+        (None, true, "svg"),
+    ] {
+        let mut renderer = WasmRenderer::new(400, 300);
+        if let Some(choice) = choice {
+            renderer = renderer.renderer(choice);
+        }
+        let mut chart = Chart::new().animation(false);
+        if svg_export {
+            chart = chart.toolbox(Toolbox::new().feature(
+                Feature::new().save_as_image(SaveAsImage::new().type_(SaveAsImageType::Svg)),
+            ));
+        }
+        let instance = renderer.render("chart", &chart).unwrap();
+        Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+        assert_eq!(
+            js("instance.getZr().painter.getType()")
+                .as_string()
+                .as_deref(),
+            Some(expected)
+        );
+        let opposite = if expected == "svg" {
+            Renderer::Canvas
+        } else {
+            Renderer::Svg
+        };
+        let reused = renderer
+            .renderer(opposite)
+            .render_into(&element, &chart)
+            .unwrap();
+        assert_eq!(JsValue::from(reused), js("instance"));
+        assert_eq!(
+            js("instance.getZr().painter.getType()")
+                .as_string()
+                .as_deref(),
+            Some(expected)
+        );
+        instance.dispose().unwrap();
+    }
 }
 
 const FRUIT_FILL: &str = "#2468ac";
