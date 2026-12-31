@@ -41,9 +41,10 @@ Serialization failures return `SerializationError`, SSR execution failures
 return `JsRuntimeError`, and synchronous WASM preparation or ECharts call
 failures return `WasmError`. WASM evaluates source with `eval`, so its page
 must allow it. Preparation finishes before ECharts initialization or update.
-On `setOption` failure, WASM disposes an instance created by that render call
-and retains an existing instance. Updates do not promise rollback. Errors from
-later interactive callbacks belong to the JavaScript runtime.
+On toolbox download format adjustment or `setOption` failure, WASM disposes an
+instance created by that render call and retains an existing instance. Updates
+do not promise rollback. Errors from later interactive callbacks belong to the
+JavaScript runtime.
 
 Charming now uses ECharts 6.1.0 and GL 2.1.0 with the v6 default appearance.
 See the [ECharts 6 migration guide](https://github.com/yuankunzhang/charming/blob/main/docs/echarts6.md) for calendar arrays,
@@ -77,9 +78,25 @@ before calling `update` to export the final frame. After the event, call
 `render_into` accepts a mounted `web_sys::Element` without assigning an ID.
 `render(id, chart)` remains available and shares the same initialization path.
 Both reuse the element's existing instance and merge the new chart options.
-Initial dimensions, theme, locale and painter (Canvas or SVG) apply when
-creating an instance. If ECharts reports an instance attached to a different
-element, rendering returns `WasmError` before applying the options.
+Initial dimensions, theme, locale and renderer apply when creating an instance.
+If ECharts reports an instance attached to a different element, rendering
+returns `WasmError` before applying the options.
+
+New instances select SVG automatically for a toolbox configured with
+`SaveAsImageType::Svg` and use Canvas otherwise. To select a renderer explicitly:
+
+```rust,ignore
+use charming::{Renderer, WasmRenderer};
+
+let instance = WasmRenderer::new(600, 400)
+    .renderer(Renderer::Svg)
+    .render_into(&element, &chart)?;
+```
+
+A reused instance keeps its renderer. To switch, call `instance.dispose()?`
+and render again with the desired renderer. The Save as Image toolbox button
+downloads PNG when a Canvas instance receives `SaveAsImageType::Svg`. An SVG
+instance downloads SVG. This leaves the saved `Chart` JSON intact.
 
 | 0.7 API | 0.8 API |
 | --- | --- |

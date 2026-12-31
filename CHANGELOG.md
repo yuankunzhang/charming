@@ -18,6 +18,11 @@
   Canvas exports before they can hide components, and report empty Canvas
   data URLs as errors. See the [WASM migration guide](README.md#wasm-instance-api-08-migration)
   for synchronous and animated exports.
+- Add `WasmRenderer::renderer(Renderer::Svg)` and `Renderer::Canvas` for
+  explicit backend selection ([#212](https://github.com/yuankunzhang/charming/pull/212)).
+  Automatic selection remains the default for new instances, and reused
+  instances keep their renderer. The toolbox downloads a PNG with a `.png`
+  extension when Canvas receives an SVG request. Saved chart JSON is unchanged.
 - Add `Echarts::dispose()` to release a live WASM chart and reuse its container
   for a fresh chart. Disposal invalidates all handles to the same instance
   ([#217](https://github.com/yuankunzhang/charming/pull/217)).

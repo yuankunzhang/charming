@@ -6,12 +6,14 @@ Use Python 3.11 or newer for the shared entry point. Rust comes from
 [rust-toolchain.toml](rust-toolchain.toml); other expected tool versions are in
 [ci/tools.toml](ci/tools.toml).
 
-On Linux, enter the development environment with `nix develop`. The flake
-provides Rust, the WASM target, example CLIs, desktop libraries, a pinned V8
+On Linux and Apple Silicon macOS, enter the development environment with
+`nix develop`. The flake provides Rust, the WASM target, example CLIs,
+Linux desktop libraries where applicable, a pinned V8
 archive, Python and formatters. It installs Nixfmt, Taplo, Rustfmt and Clippy
 Git hooks; formatting hooks can edit files, while Clippy uses the shared runner.
 Entering the shell does not build or test Charming. The x86_64 Linux environment
 is the CI target; the ARM Linux output is retained but has not been validated.
+Native macOS builds are not covered by CI.
 
 For automatic entry, install direnv with nix-direnv, then run `direnv allow`
 after pulling the `.envrc` migration. Direct `nix develop` needs neither.
@@ -32,19 +34,20 @@ python3 scripts/check.py run nix-smoke
 python3 scripts/check.py run nix-full
 ```
 
-Run the manual Chromium callback acceptance target with the browser and driver
-from the flake's locked nixpkgs:
+Run the manual browser acceptance tasks in the `wasm-browser` development
+shell on Linux and Apple Silicon macOS. It supplies Chromium on Linux and
+Chrome for Testing on macOS, with a matching ChromeDriver:
 
 ```sh
-nix shell --inputs-from . nixpkgs#chromium nixpkgs#chromedriver --command nix develop --no-update-lock-file --command python3 scripts/check.py run wasm-browser
+nix develop .#wasm-browser --no-update-lock-file --command python3 scripts/check.py run wasm-browser
+nix develop .#wasm-browser --no-update-lock-file --command python3 scripts/check.py run echarts6-browser
 ```
 
-This target uses temporary runner/WebDriver configuration and embedded ECharts
-6.1.0. It runs WASM assembly and exported JavaScript expressions in Chromium.
-Additional manual ECharts 6 acceptance tasks are:
+`wasm-browser` uses temporary runner/WebDriver configuration and embedded
+ECharts 6.1.0. It runs WASM assembly and exported JavaScript expressions in
+the browser. Additional manual ECharts 6 acceptance tasks are:
 
 ```sh
-nix shell --inputs-from . nixpkgs#chromium nixpkgs#chromedriver --command nix develop --no-update-lock-file --command python3 scripts/check.py run echarts6-browser
 nix develop --no-update-lock-file --command python3 scripts/check.py run echarts6-raster
 nix develop --no-update-lock-file --command python3 scripts/check.py run snapshots
 ```

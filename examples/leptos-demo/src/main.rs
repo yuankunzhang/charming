@@ -2,7 +2,7 @@ use charming::{
     component::{Axis, Title},
     element::AxisType,
     series::Line,
-    Chart, Echarts, WasmRenderer,
+    Chart, Echarts, Renderer, WasmRenderer,
 };
 use leptos::prelude::*;
 use leptos_use::use_interval_fn;
@@ -52,7 +52,12 @@ fn LiveChart() -> impl IntoView {
         if let Some(chart_instance) = current.as_ref() {
             chart_instance.update(&chart).unwrap();
         } else {
-            *current = Some(WasmRenderer::new(600, 400).render("chart", &chart).unwrap());
+            *current = Some(
+                WasmRenderer::new(600, 400)
+                    .renderer(Renderer::Svg)
+                    .render("chart", &chart)
+                    .unwrap(),
+            );
         }
     });
 
