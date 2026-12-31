@@ -156,6 +156,93 @@ options, returning `Result<JsValue, EchartsError>`. `dispatch_action` takes a Ja
 Rust `Closure` while subscribed, and pass the same function to `off` before
 dropping it. There is no subscription registry or query/context overload.
 
+### Listening for data zoom
+
+Slider drags report `start` and `end` at the top level. Wheel zoom from an
+`Inside` control reports them in a `batch` array. Subscribe to the lowercase
+`datazoom` event. When calling `dispatch_action`, use the action type `dataZoom`.
+
+Give both controls on the target x-axis explicit IDs. For charts with multiple
+axes, use the IDs of the controls assigned to the axis you want to track.
+Read the first matching entry with both finite percentages, including zero.
+The example uses the reported percentages as-is. An event with only
+`startValue` and `endValue` leaves the last range in place.
+
+Start with a category-axis `Chart` named `chart` and a mounted container with
+the ID `chart`.
+
+```rust,ignore
+use charming::{
+    WasmRenderer,
+    component::{DataZoom, DataZoomType},
+};
+use js_sys::{Array, Function, Reflect};
+use std::{cell::Cell, rc::Rc};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+
+fn zoom_range(event: &JsValue) -> Option<(f64, f64)> {
+    let get = |entry: &JsValue, key: &str| Reflect::get(entry, &key.into()).ok();
+    let range = |entry: &JsValue| {
+        if !matches!(
+            get(entry, "dataZoomId")?.as_string().as_deref(),
+            Some("slider" | "inside")
+        ) {
+            return None;
+        }
+        let start = get(entry, "start")?.as_f64()?;
+        let end = get(entry, "end")?.as_f64()?;
+        (start.is_finite() && end.is_finite()).then_some((start, end))
+    };
+    if let Some(batch) = get(event, "batch").and_then(|batch| batch.dyn_into::<Array>().ok()) {
+        batch.iter().find_map(|entry| range(&entry))
+    } else {
+        range(event)
+    }
+}
+
+let chart = chart
+    .data_zoom(
+        DataZoom::new()
+            .id("slider")
+            .type_(DataZoomType::Slider)
+            .x_axis_index(0),
+    )
+    .data_zoom(
+        DataZoom::new()
+            .id("inside")
+            .type_(DataZoomType::Inside)
+            .x_axis_index(0),
+    );
+let instance = WasmRenderer::new(400, 300).render("chart", &chart)?;
+let latest = Rc::new(Cell::new(None));
+let captured = Rc::clone(&latest);
+let on_zoom = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+    if let Some(range) = zoom_range(&event) {
+        captured.set(Some(range));
+    }
+});
+let callback: &Function = on_zoom.as_ref().unchecked_ref();
+instance.on("datazoom", callback)?;
+let mut on_zoom = Some(on_zoom);
+```
+
+Keep `instance`, `latest`, and `on_zoom` in component state. On unmount, borrow
+the same function from the stored closure and attempt disposal even if
+unbinding fails. Release the closure when either operation succeeds. If both
+fail, retain the closure and instance so cleanup can be retried.
+
+```rust,ignore
+let unbind = on_zoom.as_ref().map_or(Ok(()), |handler| {
+    let callback: &Function = handler.as_ref().unchecked_ref();
+    instance.off("datazoom", callback)
+});
+let dispose = instance.dispose();
+if unbind.is_ok() || dispose.is_ok() {
+    drop(on_zoom.take());
+}
+unbind.and(dispose)?;
+```
+
 ## Switching between Bar and Pie in WASM
 
 Bar, Pie, Line, and Scatter accept `selected_mode`, `select`, and
