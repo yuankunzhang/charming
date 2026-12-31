@@ -14,9 +14,9 @@ use charming::{
     },
     series::{Bar, Custom, Line, Pie, Scatter},
 };
-use js_sys::{Promise, Reflect, eval, futures::JsFuture};
-use std::collections::HashMap;
-use wasm_bindgen::{JsCast, JsValue};
+use js_sys::{Array, Promise, Reflect, eval, futures::JsFuture};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -1279,6 +1279,108 @@ fn typed_resize_uses_live_instance_and_propagates_failure() {
     js("instance.resize = savedResize; delete globalThis.savedResize; instance.dispose();");
     js("delete globalThis.instance; document.getElementById('charming-test-root').remove();");
     assert!(matches!(result, Err(EchartsError::WasmError(_))));
+}
+
+fn zoom_range(event: &JsValue) -> Option<(f64, f64)> {
+    let get = |entry: &JsValue, key: &str| Reflect::get(entry, &key.into()).ok();
+    let range = |entry: &JsValue| {
+        if !matches!(
+            get(entry, "dataZoomId")?.as_string().as_deref(),
+            Some("slider" | "inside")
+        ) {
+            return None;
+        }
+        let start = get(entry, "start")?.as_f64()?;
+        let end = get(entry, "end")?.as_f64()?;
+        (start.is_finite() && end.is_finite()).then_some((start, end))
+    };
+    if let Some(batch) = get(event, "batch").and_then(|batch| batch.dyn_into::<Array>().ok()) {
+        batch.iter().find_map(|entry| range(&entry))
+    } else {
+        range(event)
+    }
+}
+
+#[wasm_bindgen_test]
+fn datazoom_reports_direct_and_batched_percentage_ranges() {
+    setup();
+    let chart = Chart::new()
+        .animation(false)
+        .x_axis(
+            Axis::new()
+                .type_(AxisType::Category)
+                .data(vec!["A", "B", "C"]),
+        )
+        .y_axis(Axis::new())
+        .series(Bar::new().data(vec![10, 20, 30]))
+        .data_zoom(
+            DataZoom::new()
+                .id("slider")
+                .type_(DataZoomType::Slider)
+                .x_axis_index(0),
+        )
+        .data_zoom(
+            DataZoom::new()
+                .id("inside")
+                .type_(DataZoomType::Inside)
+                .x_axis_index(0),
+        );
+    let instance = WasmRenderer::new(400, 300).render("chart", &chart).unwrap();
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&observations);
+    let on_zoom = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+        let batched =
+            Reflect::get(&event, &"batch".into()).is_ok_and(|batch| Array::is_array(&batch));
+        captured.borrow_mut().push((batched, zoom_range(&event)));
+    });
+    let callback = on_zoom.as_ref().unchecked_ref();
+    instance.on("datazoom", callback).unwrap();
+    for action in [
+        "({type:'dataZoom',dataZoomId:'slider',start:1,end:73})",
+        "({type:'dataZoom',batch:[{dataZoomId:'inside',start:1,end:73}]})",
+        "({type:'dataZoom',dataZoomId:'slider',start:0,end:60})",
+    ] {
+        instance.dispatch_action(js(action)).unwrap();
+    }
+    instance.off("datazoom", callback).unwrap();
+    instance
+        .dispatch_action(js(
+            "({type:'dataZoom',dataZoomId:'slider',start:20,end:80})",
+        ))
+        .unwrap();
+    let observed = observations.take();
+    let disposed = instance.dispose();
+    js("document.getElementById('charming-test-root').remove();");
+    disposed.unwrap();
+    drop(on_zoom);
+
+    assert_eq!(
+        observed,
+        [
+            (false, Some((1.0, 73.0))),
+            (true, Some((1.0, 73.0))),
+            (false, Some((0.0, 60.0))),
+        ]
+    );
+    assert_eq!(
+        zoom_range(&js("({type:'datazoom',batch:[
+                {dataZoomId:'other',start:70,end:100},
+                {dataZoomId:'inside',start:0,end:60}
+            ]})")),
+        Some((0.0, 60.0))
+    );
+    for invalid in [
+        "({dataZoomId:'other',start:0,end:60})",
+        "({start:0,end:60})",
+        "({dataZoomId:'slider',end:60})",
+        "({dataZoomId:'slider',start:0})",
+        "({dataZoomId:'slider',start:'0',end:60})",
+        "({dataZoomId:'slider',start:0,end:Infinity})",
+        "({dataZoomId:'slider',startValue:0,endValue:2})",
+        "({batch:[{dataZoomId:'slider',start:0},{dataZoomId:'inside',end:60}]})",
+    ] {
+        assert_eq!(zoom_range(&js(invalid)), None, "{invalid}");
+    }
 }
 
 async fn png_pixels(data_url: &str) -> JsValue {
