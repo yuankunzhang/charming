@@ -12,32 +12,33 @@ user-friendly API.
 Refer to the documentation of the [`Chart`] struct for how to create a chart
 with various components.
 
-Once you create a chart, you can render it into various format. Charming
-provides three types of renderers:
+Choose a Cargo feature for your rendering target.
 
-- **HTML renderer**: [`HtmlRenderer`] renders a chart into an HTML fragments and
-  offloads the actual rendering to user's web browser for an interactive,
-  seamless experience. This renderer is useful when you want to render a chart
-  on the client side, e.g., in a web application.
-- **Image renderer**: [`ImageRenderer`] renders a chart into an image file. This
-  renderer makes use of an embed [deno_core](https://github.com/denoland/deno_core)
-  engine to execute the JavaScript code of Echarts and generate an image file.
-  This renderer is disabled by default, and you need to enable the `ssr`
-  (Server-Side Rendering) feature to use it.
-  To render raster images like PNG the `ssr-raster` feature must also be enabled.
-- **WASM renderer**: `WasmRenderer` renders a chart in a WebAssembly runtime.
-  This renderer is disabled by default, and you need to enable the `wasm`
-  feature to use it. Note that the `wasm` feature and `ssr` feature are
-  mutually exclusive.
+| Output | Cargo feature | Entry point |
+| --- | --- | --- |
+| Standalone HTML | `html` (enabled by default) | `HtmlRenderer` |
+| Native SVG | `ssr` | `ImageRenderer::render`, `ImageRenderer::save` |
+| Native PNG and other raster formats | `ssr-raster` (includes `ssr`) | `ImageFormat`, `ImageRenderer::render_format`, `ImageRenderer::save_format` |
+| Interactive charts in browser WebAssembly | `wasm` | `WasmRenderer` |
 
-Here is an example of drawing a simple pie chart into an SVG file:
+Use `ssr` or `ssr-raster` for native image generation and `wasm` for browser
+WebAssembly. See the [README](https://github.com/yuankunzhang/charming/blob/main/README.md#renderers)
+for separate examples for each target.
+
+To render a pie chart to an SVG file in a native program, enable `ssr`.
+
+```sh
+cargo add charming --features ssr
+```
 
 ```rust
+# #[cfg(feature = "ssr")]
+# {
 use charming::{
+    Chart, ImageRenderer,
     component::Legend,
     element::ItemStyle,
     series::{Pie, PieRoseType},
-    Chart, ImageRenderer
 };
 
 let chart = Chart::new()
@@ -62,27 +63,37 @@ let chart = Chart::new()
     );
 
 let mut renderer = ImageRenderer::new(1000, 800);
-renderer.save(&chart, "/tmp/nightingale.svg");
+renderer
+    .save(&chart, "/tmp/nightingale.svg")
+    .expect("save Nightingale chart as SVG");
+# }
 ```
 
 ## Themes
 
 Charming supports a number of themes out of the box. You can use the
-[`theme::Theme`] enum to specify a theme for your chart. For instance, the
-following code snippet shows how to use the `Westeros` theme:
+[`theme::Theme`] enum to specify a theme for your chart. With `ssr` enabled,
+you can use the `Westeros` theme in a native SVG.
 
 ```rust
-use charming::{Chart, ImageRenderer};
-use charming::theme::Theme;
-use charming::component::Title;
+# #[cfg(feature = "ssr")]
+# {
+use charming::{Chart, ImageRenderer, component::Title, theme::Theme};
 
-ImageRenderer::new(1000, 800).theme(Theme::Westeros).save(
-    &Chart::new().title(Title::new().text("Westeros")),
-    "/tmp/westeros.svg",
-);
+ImageRenderer::new(1000, 800)
+    .theme(Theme::Westeros)
+    .save(
+        &Chart::new().title(Title::new().text("Westeros")),
+        "/tmp/westeros.svg",
+    )
+    .expect("save Westeros chart as SVG");
+# }
 ```
 
-Future versions of Charming will support custom themes.
+Use [`theme::Theme::Custom`] with a static theme name and trusted JavaScript
+registration source. The name passed to `echarts.registerTheme` in that
+source must match the name passed to `Theme::Custom`. Select the theme with
+your renderer's `theme` method.
  */
 pub mod component;
 pub mod datatype;

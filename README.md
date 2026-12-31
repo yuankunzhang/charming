@@ -31,7 +31,8 @@ there is no legacy reader. Dataset sources must precede transforms.
 `chart.to_javascript()?` to export an expression that creates runtime ECharts
 options, or use Serde for JSON. HTML and SSR use that same expression.
 In 0.7, `WasmRenderer::update(&instance, &chart)` returns
-`Result<(), EchartsError>`. In 0.8, call `instance.update(&chart)`.
+`Result<(), EchartsError>`. For 0.8, use `instance.update(&chart)` as shown
+in the [WASM migration guide](#wasm-instance-api-08-migration).
 
 Only supply trusted JavaScript source. HTML requires inline scripts to be
 allowed. HTML extension/theme registration also uses `eval`; exported option
@@ -59,42 +60,81 @@ foundation, with PanagiotisS and Yuankun's contribution credits preserved.
 an `Echarts` handle to the live browser chart. Keep this handle for updates,
 interaction, export and cleanup. `Chart` remains the serializable configuration.
 
-```rust,ignore
-let chart = chart.animation(false);
-let updated_chart = updated_chart.animation(false);
-let instance = WasmRenderer::new(400, 300).render_into(&element, &chart)?;
-instance.update(&updated_chart)?;
-let data_url = instance.get_data_url(wasm_bindgen::JsValue::UNDEFINED)?;
+Load ECharts 6.1.0 in the page before mounting the chart. For the Rust
+fragments below, enable Charming's `wasm` feature and add direct dependencies
+on `js-sys`, `wasm-bindgen` and `web-sys` (with its `Element` feature).
+The success-path fragments use `?` in code returning
+`Result<_, charming::EchartsError>`.
 
-// Release the chart when the component unmounts.
-instance.dispose()?;
+Start with a mounted `web_sys::Element` named `element` with nonzero dimensions
+and no chart yet, an initial `Chart` named `chart`, and an application click
+handler `on_click` of type `wasm_bindgen::closure::Closure<dyn FnMut(JsValue)>`.
+Mount with the SVG backend and bind the handler.
+
+```rust,ignore
+use charming::{ChartResize, RenderOpts, Renderer, WasmRenderer};
+use js_sys::Function;
+use wasm_bindgen::{JsCast, JsValue};
+
+let instance = WasmRenderer::new(600, 400)
+    .renderer(Renderer::Svg)
+    .render_into(&element, &chart.animation(false))?;
+let callback: &Function = on_click.as_ref().unchecked_ref();
+instance.on("click", callback)?;
 ```
 
-With animation enabled, subscribe with `instance.on("finished", callback)`
-before calling `update` to export the final frame. After the event, call
-`instance.off("finished", callback)` with the same function. Retain any Rust
-`Closure` until it is unbound.
+Keep the `Echarts` handle in component state as soon as rendering succeeds,
+and keep the Rust closure alive while its function is registered. In later
+handlers, borrow the same function from the stored closure.
 
-Use `instance.update(&chart)` to merge into the current chart. When switching
-datasets, use `update_with_opts` to remove old series that the new dataset
-omits while keeping other components, such as the title and axes.
+For updates, supply a `Chart` named `updated_chart` with the options to merge
+and a `Chart` named `next_dataset_chart` with the new dataset and series.
+For synchronous export, keep animation disabled at both chart and series
+level and use immediate updates. Call `resize` after the container has its
+new dimensions.
 
 ```rust,ignore
-use charming::RenderOpts;
-
+instance.update(&updated_chart.animation(false))?;
 instance.update_with_opts(
-    &next_dataset_chart,
+    &next_dataset_chart.animation(false),
     RenderOpts::new().replace_merge(vec!["series".to_owned()]),
 )?;
+instance.resize(ChartResize::auto())?;
+let data_url = instance.get_data_url(JsValue::UNDEFINED)?;
 ```
 
-Series with matching IDs still merge. Use `instance.replace(&complete_chart)`
-or `RenderOpts::new().not_merge(true)` to replace the entire configuration.
-When reordering selected data in a matching series, see
+| Update method | Behavior |
+| --- | --- |
+| `instance.update(&chart)` | Merges options and retains components omitted from the update. |
+| `instance.update_with_opts(&chart, opts)` | Controls selective replacement, rendering timing and update events. |
+| `instance.replace(&complete_chart)` | Replaces the entire configuration, equivalent to `RenderOpts::new().not_merge(true)`. |
+
+With `replace_merge` set to `series`, unmatched series are removed, series
+with matching IDs still merge, and other components such as axes can remain.
+The stale selection indices in [Apache ECharts #22143](https://github.com/apache/echarts/issues/22143)
+can also affect matching series IDs with `replace_merge`. Follow the guide to
 [Preserving selection when reordering data](https://github.com/yuankunzhang/charming/blob/main/docs/echarts6.md#preserving-selection-when-reordering-data).
-With `lazy_update(true)`, the model can update immediately while rendering
-and the associated events wait for a later frame. Use `silent(true)` to
-suppress update-related event notifications.
+
+With `lazy_update(true)`, the model can update immediately while rendering and
+related events wait for a later frame. `silent(true)` suppresses update-related
+notifications. For the final frame of an animated or deferred update, subscribe
+with `instance.on("finished", finished_callback)` before updating. Export
+from that handler and unbind it with `instance.off("finished", finished_callback)`
+using the same function.
+
+Run cleanup from the component's unmount handler, independently of the
+update and export results. Unbind with the same borrowed `Function` and
+attempt disposal even if unbinding fails.
+
+```rust,ignore
+let unbind = instance.off("click", callback);
+let dispose = instance.dispose();
+unbind.and(dispose)?;
+```
+
+Keep the closure alive until its handler is unbound or the chart is disposed.
+Disposal invalidates all handles to the chart and frees the container for a
+fresh render. If JavaScript throws, `dispose` returns `EchartsError::WasmError`.
 
 `render_into` accepts a mounted `web_sys::Element` without assigning an ID.
 `render(id, chart)` remains available and shares the same initialization path.
@@ -103,21 +143,12 @@ Initial dimensions, theme, locale and renderer apply when creating an instance.
 If ECharts reports an instance attached to a different element, rendering
 returns `WasmError` before applying the options.
 
-New instances select SVG automatically for a toolbox configured with
-`SaveAsImageType::Svg` and use Canvas otherwise. To select a renderer explicitly:
-
-```rust,ignore
-use charming::{Renderer, WasmRenderer};
-
-let instance = WasmRenderer::new(600, 400)
-    .renderer(Renderer::Svg)
-    .render_into(&element, &chart)?;
-```
-
-A reused instance keeps its renderer. To switch, call `instance.dispose()?`
-and render again with the desired renderer. The Save as Image toolbox button
-downloads PNG when a Canvas instance receives `SaveAsImageType::Svg`. An SVG
-instance downloads SVG. This leaves the saved `Chart` JSON intact.
+Without an explicit choice, new instances select SVG for a toolbox configured
+with `SaveAsImageType::Svg` and Canvas otherwise. A reused instance keeps its
+renderer. To switch, dispose of it and render again with the desired renderer.
+The Save as Image toolbox button downloads PNG with a `.png` extension when a
+Canvas instance receives `SaveAsImageType::Svg`. An SVG instance downloads SVG.
+This leaves the saved `Chart` JSON intact.
 
 | 0.7 API | 0.8 API |
 | --- | --- |
@@ -154,13 +185,9 @@ empty Canvas data URL (`data:,`) also returns `WasmError`. SVG uses ECharts'
 SVG export behavior, including at zero width. In ECharts 6.1.0, other export
 exceptions can leave components named in `excludeComponents` hidden.
 
-Before disposal, call `instance.off` for each registered handler while its
-Rust closure is still alive. Calling `instance.dispose()?` invalidates all
-handles to that chart and frees the container for a fresh render without
-the old options. If JavaScript throws, `dispose` returns `EchartsError::WasmError`.
-
 The [Leptos demo](https://github.com/yuankunzhang/charming/blob/main/examples/leptos-demo/src/main.rs)
-stores the handle with `StoredValue::new_local` and calls `dispose` in `on_cleanup`.
+mounts by ID, stores the handle with `StoredValue::new_local`, updates the live
+chart as data changes and calls `dispose` in `on_cleanup`.
 
 ## Themes
 
@@ -191,35 +218,45 @@ stores the handle with `StoredValue::new_local` and calls `dispose` in `on_clean
     </tr>
 </table>
 
-Future versions of Charming will support custom themes.
+Use `Theme::Custom` to register a theme. Pass a static theme name and trusted
+JavaScript registration source. The name in `echarts.registerTheme` must
+match the first argument. Pass the resulting value to your renderer's
+`.theme(theme)` method.
+
+```rust
+use charming::theme::Theme;
+
+let theme = Theme::Custom(
+    "my-theme",
+    "echarts.registerTheme('my-theme', {backgroundColor:'#f4f7fa'});",
+);
+```
+
+This API registers themes from JavaScript. Direct JSON theme import is
+tracked in [#23](https://github.com/yuankunzhang/charming/issues/23).
 
 ## Basic Usage
 
-Add charming as a dependency:
-
-```sh
-$ cargo add charming
-```
-
 Refer to the documentation of the [`Chart`](https://docs.rs/charming/latest/charming/struct.Chart.html) struct for how to create a chart with various components.
 
-Once you create a chart, you can render it into various format. Charming provides three types of renderers:
+For standalone HTML, run `cargo add charming` to use the default `html` feature.
+See [Renderers](#renderers) for HTML, native image and browser WebAssembly examples.
 
-- **HTML renderer**: `HtmlRenderer` renders a chart into an HTML fragments and offloads the actual rendering to user's web browser for an interactive, seamless experience. This renderer is useful when you want to render a chart on the client side, e.g., in a web application.
-- **Image renderer**: `ImageRenderer` renders a chart into an image file. This renderer makes use of an embed [deno_core](https://github.com/denoland/deno_core) engine to execute the JavaScript code of Echarts and generate an image file. This renderer is disabled by default, and you need to enable the `ssr` (Server-Side Rendering) feature to use it.
-- **WASM renderer**: `WasmRenderer` renders a chart in a WebAssembly runtime. This renderer is disabled by default, and you need to enable the `wasm` feature to use it. **Note that the `wasm` feature and `ssr` feature are mutually exclusive**.
+To render this Nightingale pie chart to SVG in a native program, enable `ssr`.
 
-Here is an example of drawing a simple pie chart into an SVG file:
+```sh
+cargo add charming --features ssr
+```
 
 ```rust
 use charming::{
+    Chart, EchartsError, ImageRenderer,
     component::Legend,
     element::ItemStyle,
     series::{Pie, PieRoseType},
-    Chart, ImageRenderer
 };
 
-fn main() {
+fn main() -> Result<(), EchartsError> {
     let chart = Chart::new()
         .legend(Legend::new().top("bottom"))
         .series(
@@ -242,17 +279,18 @@ fn main() {
         );
 
     let mut renderer = ImageRenderer::new(1000, 800);
-    renderer.save(&chart, "/tmp/nightingale.svg");
+    renderer.save(&chart, "nightingale.svg")
 }
 ```
 
-This code creates the following SVG file:
+The gallery shows a 600 × 450 version of this chart with a toolbox.
 
-![](img/pie/nightingale.svg)
+![Nightingale chart](https://raw.githubusercontent.com/yuankunzhang/charming/main/img/pie/nightingale.svg)
 
-As another example, the code file [gallery/src/dataset/encode_and_matrix.rs](./gallery/src/dataset/encode_and_matrix.rs) draws a complex chart with four sub-charts:
+The [dataset and matrix example](https://github.com/yuankunzhang/charming/blob/main/gallery/src/dataset/encode_and_matrix.rs)
+draws a chart with four sub-charts.
 
-![](img/dataset/encode_and_matrix.svg)
+![Dataset and matrix chart](https://raw.githubusercontent.com/yuankunzhang/charming/main/img/dataset/encode_and_matrix.svg)
 
 ### MSRV
 
@@ -268,66 +306,74 @@ the five examples separately.
 
 ### Crate Feature Flags
 
-The following feature flags are available, **note that `ssr` and `wasm` can't be used together**:
+| Output | Cargo feature | Entry point |
+| --- | --- | --- |
+| Standalone HTML | `html` (enabled by default) | `HtmlRenderer` |
+| Native SVG | `ssr` | `ImageRenderer::render`, `ImageRenderer::save` |
+| Native PNG and other raster formats | `ssr-raster` (includes `ssr`) | `ImageFormat`, `ImageRenderer::render_format`, `ImageRenderer::save_format` |
+| Interactive charts in browser WebAssembly | `wasm` | `WasmRenderer` |
 
-- `ssr` - Enables the `ImageRenderer`, which provides the capability to generate image files.
-- `ssr-raster` Enables raster support to the `ImageRenderer` (png, jpg, etc.)
-- `wasm` - Enables the `WasmRenderer`, which provides the capability to render charts in WebAssembly runtime.
+Choose features for your target. Use `ssr` or `ssr-raster` for native image
+generation and `wasm` for a browser build targeting `wasm32-unknown-unknown`.
 
 ### Renderers
 
-```rs
-// Use HtmlRenderer.
+Each fragment takes an existing `Chart` named `chart` and uses `?` to
+propagate errors from a function returning `Result<_, charming::EchartsError>`.
+
+#### Standalone HTML
+
+`HtmlRenderer` generates a complete page that renders the chart in the browser.
+
+```rust
 use charming::HtmlRenderer;
 
-// Chart dimension 1000x800.
-let renderer = HtmlRenderer::new("my charts", 1000, 800);
-// Render the chart as HTML string.
-let html_str = renderer.render(&chart).unwrap();
-// Save the chart as HTML file.
-renderer.save(&chart, "/tmp/chart.html").unwrap();
-
-
-// Use ImageRenderer. The `ssr` feature needs to be enabled.
-use charming::{ImageRenderer, ImageFormat};
-
-// Chart dimension 1000x800.
-let mut renderer = ImageRenderer::new(1000, 800);
-// Render the chart as SVG string.
-renderer.render(&chart).unwrap();
-// Render the chart as PNG bytes.
-renderer.render_format(ImageFormat::Png, &chart).unwrap();
-// Save the chart as SVG file.
-renderer.save(&chart, "/tmp/chart.svg").unwrap();
-// Save the chart as PNG file.
-renderer.save_format(ImageFormat::Png, &chart, "/tmp/chart.png");
-
-
-// Use WasmRenderer. The `wasm` feature needs to be enabled.
-use charming::WasmRenderer;
-
-// Chart dimension 1000x800.
-let renderer = WasmRenderer::new(1000, 800);
-// Render the chart in the WebAssembly runtime
-renderer.render("my-chart-id", &chart).unwrap();
+let mut renderer = HtmlRenderer::new("My chart", 1000, 800);
+let html = renderer.render(&chart)?;
+renderer.save(&chart, "chart.html")?;
 ```
+
+#### Native SVG
+
+With `ssr` enabled, `ImageRenderer` runs ECharts in an embedded JavaScript engine.
+
+```rust
+use charming::ImageRenderer;
+
+let mut renderer = ImageRenderer::new(1000, 800);
+let svg = renderer.render(&chart)?;
+renderer.save(&chart, "chart.svg")?;
+```
+
+#### Native raster images
+
+Enable `ssr-raster` with `cargo add charming --features ssr-raster`.
+
+```rust
+use charming::{ImageFormat, ImageRenderer};
+
+let mut renderer = ImageRenderer::new(1000, 800);
+let png = renderer.render_format(ImageFormat::Png, &chart)?;
+renderer.save_format(ImageFormat::Png, &chart, "chart.png")?;
+```
+
+#### Browser WebAssembly
+
+Enable `wasm` and follow the [WASM instance API](#wasm-instance-api-08-migration)
+example to mount, update and release a live chart.
 
 ### Themes
 
-Charming supports a number of themes out of the box. You can use the `Theme` enum to specify a theme for your chart. For instance, the following code snippet shows how to use the `Westeros` theme:
+With `ssr` enabled, use the `Theme` enum to select a bundled theme such as `Westeros`.
 
 ```rust
-use charming::{Chart, ImageRenderer};
-use charming::theme::Theme;
-use charming::component::Title;
+use charming::{Chart, ImageRenderer, component::Title, theme::Theme};
 
 ImageRenderer::new(1000, 800).theme(Theme::Westeros).save(
     &Chart::new().title(Title::new().text("Westeros")),
-    "/tmp/westeros.svg",
-);
+    "westeros.svg",
+)?;
 ```
-
-Future versions of Charming will support custom themes.
 
 ## Gallery
 
