@@ -11,6 +11,9 @@
   Use `Some(true)` to suppress events, `Some(false)` to allow them, or `None`
   to inherit a pending update's event setting. `animation: None` is omitted.
   `ChartResize::new` keeps its signature.
+- Add `Echarts::update_with_opts` and `RenderOpts` for selective component
+  replacement, full replacement, deferred rendering and control of update
+  events. Thanks to @cooljingle for [#204](https://github.com/yuankunzhang/charming/pull/204).
 - Render directly into a caller-provided DOM element without requiring an ID.
   Repeated renders merge options into the target's existing instance and
   reject instances associated with a different element.

@@ -5,7 +5,8 @@ use crate::{
     render_option::{RenderOption, wasm_error},
     theme::Theme,
 };
-use serde::Serialize;
+use charming_macros::CharmingSetters;
+use serde::{Deserialize, Serialize};
 use serde_wasm_bindgen::to_value;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::*;
@@ -205,13 +206,21 @@ impl Echarts {
         self.set_option(option).map_err(wasm_error)
     }
 
+    /// Apply chart options with the specified merge, timing and event settings.
+    /// Callback preparation, serialization and synchronous JavaScript failures return
+    /// [`EchartsError::WasmError`]. The instance is retained on failure, without rollback.
+    /// Errors during deferred rendering are handled by the JavaScript runtime.
+    pub fn update_with_opts(&self, chart: &Chart, opts: RenderOpts) -> Result<(), EchartsError> {
+        let option = self.toolbox_option(chart, prepare(chart)?)?;
+        let options =
+            to_value(&opts).map_err(|error| EchartsError::WasmError(error.to_string()))?;
+        self.set_option_with_options(option, options)
+            .map_err(wasm_error)
+    }
+
     /// Replace all options. Call this with the complete current chart before changing theme.
     pub fn replace(&self, chart: &Chart) -> Result<(), EchartsError> {
-        let options = js_sys::Object::new();
-        js_sys::Reflect::set(&options, &"notMerge".into(), &true.into()).map_err(wasm_error)?;
-        let option = self.toolbox_option(chart, prepare(chart)?)?;
-        self.set_option_with_options(option, options.into())
-            .map_err(wasm_error)
+        self.update_with_opts(chart, RenderOpts::new().not_merge(true))
     }
 
     fn toolbox_option(&self, chart: &Chart, option: JsValue) -> Result<JsValue, EchartsError> {
@@ -304,6 +313,24 @@ fn prepare(chart: &Chart) -> Result<JsValue, EchartsError> {
     RenderOption::new(chart)
         .map_err(|error| EchartsError::WasmError(error.to_string()))?
         .to_wasm()
+}
+
+/// Options for updating a live chart with [`Echarts::update_with_opts`].
+/// Omitted fields use ECharts defaults.
+#[serde_with::apply(Option => #[serde(skip_serializing_if = "Option::is_none")])]
+#[derive(CharmingSetters, Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderOpts {
+    /// Replace all chart options when true. The default is to merge.
+    not_merge: Option<bool>,
+    /// Defer rendering and its related events to a later frame when true.
+    /// ECharts can still update the internal model immediately. The default is false.
+    lazy_update: Option<bool>,
+    /// Suppress update-related event notifications when true. The default is false.
+    silent: Option<bool>,
+    /// Remove unmatched components of the specified types, such as `series` or `xAxis`.
+    /// Components with matching IDs still merge. The default is an empty list.
+    replace_merge: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Copy)]
