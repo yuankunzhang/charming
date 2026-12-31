@@ -322,6 +322,44 @@ fn candlestick_options_roundtrip() {
 }
 
 #[test]
+fn bar_pointer_and_layering_options_roundtrip() {
+    let json = roundtrip(
+        Chart::new()
+            .series(Bar::new().data(vec![8]))
+            .series(Bar::new().silent(false).z(0).zlevel(0))
+            .series(
+                Bar::new()
+                    .silent(true)
+                    .z(2.5)
+                    .zlevel(1.0)
+                    .data(vec![3, 5, 2]),
+            ),
+    );
+    assert_eq!(
+        json["series"],
+        json!([
+            {
+                "type": "bar",
+                "data": [8]
+            },
+            {
+                "type": "bar",
+                "silent": false,
+                "z": 0.0,
+                "zlevel": 0.0
+            },
+            {
+                "type": "bar",
+                "silent": true,
+                "z": 2.5,
+                "zlevel": 1.0,
+                "data": [3, 5, 2]
+            }
+        ])
+    );
+}
+
+#[test]
 fn series_interactions_keep_defaults_and_accept_boolean_options() {
     let minimal = roundtrip(
         Chart::new()
@@ -687,6 +725,22 @@ fn candlestick_and_shared_mark_point_callbacks_keep_their_paths() {
         assert!(script.contains(&format!("option{path} = value;")), "{path}");
     }
     assert_eq!(script.matches(&format!("(\n{source}\n),")).count(), 4);
+}
+
+#[test]
+fn bar_rejects_invalid_option_types() {
+    for (field, value) in [
+        ("silent", json!("true")),
+        ("z", json!("2")),
+        ("zlevel", json!("1")),
+    ] {
+        let mut series = json!({"type": "bar"});
+        series[field] = value;
+        assert!(
+            serde_json::from_value::<Chart>(json!({"series": [series]})).is_err(),
+            "{field}"
+        );
+    }
 }
 
 #[test]

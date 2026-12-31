@@ -71,6 +71,11 @@
   and easing to Bar, Pie, Line, and Scatter
   ([#241](https://github.com/yuankunzhang/charming/pull/241)). Unset fields stay
   omitted from JSON. See [series animation](docs/echarts6.md#controlling-animation-by-series).
+- Add `silent`, `z`, and `zlevel` to Bar
+  ([#246](https://github.com/yuankunzhang/charming/issues/246)). Absent or `null`
+  values are omitted on serialization. Explicit `false` and zeros are preserved.
+  Previously ignored keys now require a boolean for `silent` and numbers for
+  `z` and `zlevel`. Wrong types can cause deserialization to fail.
 - Previously ignored values can now fail deserialization if they are invalid
   for the new fields. Check `padAngle`, visual map `text`, the new selection,
   transition and animation options, and new Candlestick and shared `MarkPoint`
