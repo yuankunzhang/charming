@@ -9,6 +9,14 @@ use crate::{
     },
 };
 
+/// A bar series.
+///
+/// `silent(true)` disables pointer interaction for this series. Use
+/// `RenderOpts::silent` to control update-related event notifications.
+///
+/// Within the same `zlevel`, use `z` to control drawing order. Higher `z`
+/// values are drawn on top. With Canvas rendering, distinct `zlevel` values
+/// can allocate additional canvases.
 #[serde_with::apply(
   Option => #[serde(skip_serializing_if = "Option::is_none")],
   Vec => #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -55,6 +63,9 @@ pub struct Bar {
     bar_width: Option<CompositeValue>,
     bar_gap: Option<CompositeValue>,
     tooltip: Option<Tooltip>,
+    silent: Option<bool>,
+    z: Option<f64>,
+    zlevel: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     data: DataFrame,
 }
