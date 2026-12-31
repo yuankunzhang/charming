@@ -75,6 +75,27 @@ before calling `update` to export the final frame. After the event, call
 `instance.off("finished", callback)` with the same function. Retain any Rust
 `Closure` until it is unbound.
 
+Use `instance.update(&chart)` to merge into the current chart. When switching
+datasets, use `update_with_opts` to remove old series that the new dataset
+omits while keeping other components, such as the title and axes.
+
+```rust,ignore
+use charming::RenderOpts;
+
+instance.update_with_opts(
+    &next_dataset_chart,
+    RenderOpts::new().replace_merge(vec!["series".to_owned()]),
+)?;
+```
+
+Series with matching IDs still merge. Use `instance.replace(&complete_chart)`
+or `RenderOpts::new().not_merge(true)` to replace the entire configuration.
+When reordering selected data in a matching series, see
+[Preserving selection when reordering data](https://github.com/yuankunzhang/charming/blob/main/docs/echarts6.md#preserving-selection-when-reordering-data).
+With `lazy_update(true)`, the model can update immediately while rendering
+and the associated events wait for a later frame. Use `silent(true)` to
+suppress update-related event notifications.
+
 `render_into` accepts a mounted `web_sys::Element` without assigning an ID.
 `render(id, chart)` remains available and shares the same initialization path.
 Both reuse the element's existing instance and merge the new chart options.

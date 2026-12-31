@@ -1,7 +1,7 @@
 #![cfg(all(target_arch = "wasm32", feature = "wasm"))]
 
 use charming::{
-    Chart, ChartResize, EchartsError, Renderer, ResizeDimension, WasmRenderer,
+    Chart, ChartResize, EchartsError, RenderOpts, Renderer, ResizeDimension, WasmRenderer,
     component::{
         Axis, DataZoom, DataZoomType, Feature, Grid, Legend, RangeMode, SaveAsImage,
         SaveAsImageType, Title, Toolbox,
@@ -48,6 +48,130 @@ fn chart() -> Chart {
 
 fn read_back(chart: &Chart) -> Chart {
     serde_json::from_str(&serde_json::to_string(chart).unwrap()).unwrap()
+}
+
+#[wasm_bindgen_test]
+fn update_options_control_which_components_are_replaced() {
+    use serde_json::{Value, json};
+
+    setup();
+    let bar = |id, value| Bar::new().id(id).data(vec![value]);
+    let initial = Chart::new()
+        .animation(false)
+        .title(Title::new().text("Dataset comparison"))
+        .x_axis(
+            Axis::new()
+                .name("Category")
+                .type_(AxisType::Category)
+                .data(vec!["one"]),
+        )
+        .y_axis(Axis::new().name("Value"))
+        .series(bar("A", 1).name("First"))
+        .series(bar("B", 2).name("Second"));
+    let instance = WasmRenderer::new(400, 300)
+        .render("chart", &initial)
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    let calls = js(r#"
+        (() => {
+            const calls = [];
+            const setOption = instance.setOption;
+            instance.setOption = function(...args) {
+                calls.push(args.slice(1));
+                return setOption.apply(this, args);
+            };
+            return calls;
+        })()
+    "#);
+    let state = || -> Value {
+        let snapshot = js(r#"
+            (() => {
+                const {title, xAxis, yAxis, series} = instance.getOption();
+                return JSON.stringify({
+                    title: title?.[0]?.text ?? null,
+                    xAxis: xAxis?.[0]?.name ?? null,
+                    yAxis: yAxis?.[0]?.name ?? null,
+                    series: Object.fromEntries(series.filter(Boolean).map(s => [s.id, [s.name, s.data]])),
+                });
+            })()
+        "#);
+        serde_json::from_str(&snapshot.as_string().unwrap()).unwrap()
+    };
+    let only_b = |value| Chart::new().series(bar("B", value));
+    instance.update(&only_b(20)).unwrap();
+    let merged = state();
+    instance
+        .update_with_opts(&only_b(30), RenderOpts::default())
+        .unwrap();
+    let default = state();
+    instance
+        .update_with_opts(
+            &only_b(40),
+            RenderOpts::new()
+                .not_merge(false)
+                .lazy_update(false)
+                .silent(false)
+                .replace_merge(Vec::<String>::new()),
+        )
+        .unwrap();
+    let explicit_defaults = state();
+    instance
+        .update_with_opts(
+            &only_b(50),
+            RenderOpts::new().replace_merge(vec!["series".to_owned()]),
+        )
+        .unwrap();
+    let selective = state();
+
+    let replacement = Chart::new()
+        .animation(false)
+        .series(Pie::new().id("C").name("New").data(vec![60]));
+    instance
+        .update_with_opts(&replacement, RenderOpts::new().not_merge(true))
+        .unwrap();
+    let full = state();
+    instance.update(&initial).unwrap();
+    instance.replace(&replacement).unwrap();
+    let replaced = state();
+    js("delete instance.setOption; delete globalThis.instance;");
+    instance.dispose().unwrap();
+    js("document.getElementById('charming-test-root').remove();");
+
+    for (actual, value) in [(merged, 20), (default, 30), (explicit_defaults, 40)] {
+        assert_eq!(
+            actual,
+            json!({
+                "title": "Dataset comparison", "xAxis": "Category", "yAxis": "Value",
+                "series": {"A": ["First", [1]], "B": ["Second", [value]]},
+            })
+        );
+    }
+    assert_eq!(
+        selective,
+        json!({
+            "title": "Dataset comparison", "xAxis": "Category", "yAxis": "Value",
+            "series": {"B": ["Second", [50]]},
+        })
+    );
+    assert_eq!(
+        full,
+        json!({"title": null, "xAxis": null, "yAxis": null, "series": {"C": ["New", [60]]}})
+    );
+    assert_eq!(replaced, full);
+    let options: Value = serde_json::from_str(
+        &js_sys::JSON::stringify(&calls)
+            .unwrap()
+            .as_string()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        options,
+        json!([
+            [], [{}], [{"notMerge": false, "lazyUpdate": false, "silent": false, "replaceMerge": []}],
+            [{"replaceMerge": ["series"]}], [{"notMerge": true}], [], [{"notMerge": true}],
+        ])
+    );
 }
 
 #[wasm_bindgen_test]
@@ -116,6 +240,8 @@ fn toolbox_download_matches_the_live_renderer() {
     let host = js("document.getElementById('chart')").unchecked_into::<web_sys::Element>();
     let chart = toolbox_chart("created", SaveAsImageType::Svg);
     let original = serde_json::to_string(&chart).unwrap();
+    let advanced = toolbox_chart("merged", SaveAsImageType::Svg);
+    let advanced_original = serde_json::to_string(&advanced).unwrap();
     let mut downloads = Vec::new();
     let mut capture = || {
         downloads.push(eval(r#"
@@ -154,6 +280,8 @@ fn toolbox_download_matches_the_live_renderer() {
         capture();
         instance.update(&toolbox_chart("updated", SaveAsImageType::Svg))?;
         capture();
+        instance.update_with_opts(&advanced, RenderOpts::new().silent(true))?;
+        capture();
         instance.replace(&toolbox_chart("replaced", SaveAsImageType::Svg))?;
         capture();
         instance.dispose()?;
@@ -175,10 +303,12 @@ fn toolbox_download_matches_the_live_renderer() {
     );
     assert!(result.unwrap(), "the Canvas instance should be reused");
     assert_eq!(serde_json::to_string(&chart).unwrap(), original);
+    assert_eq!(serde_json::to_string(&advanced).unwrap(), advanced_original);
     let expected = [
         ("created.png", "png"),
         ("reused.png", "png"),
         ("updated.png", "png"),
+        ("merged.png", "png"),
         ("replaced.png", "png"),
         ("svg-with-png.svg", "svg"),
         ("svg-with-svg.svg", "svg"),
@@ -670,8 +800,18 @@ fn preparation_errors_and_instance_ownership() {
     let invalid = Chart::new().tooltip(Tooltip::new().formatter(JsFunction::from("42")));
     assert!(instance.update(&invalid).is_err());
     assert_eq!(js("setCalls").as_f64(), Some(0.0));
+    assert!(matches!(
+        instance.update_with_opts(&invalid, RenderOpts::new().lazy_update(true)),
+        Err(EchartsError::WasmError(_))
+    ));
+    assert_eq!(js("setCalls").as_f64(), Some(0.0));
     assert!(instance.update(&Chart::new()).is_err());
     assert!(renderer.render("chart", &Chart::new()).is_err());
+    let advanced = instance.update_with_opts(&Chart::new(), RenderOpts::new().silent(true));
+    js("delete instance.setOption;");
+    assert!(
+        matches!(advanced, Err(EchartsError::WasmError(message)) if message.contains("setOption failed"))
+    );
     assert!(js("echarts.getInstanceByDom(document.getElementById('chart')) === instance && !instance.isDisposed()").as_bool().unwrap());
     js(
         "instance.dispose(); echarts.init = function(...args) { const c = originalInit(...args); globalThis.created = c; c.setOption = function() { throw new Error('new setOption failed'); }; return c; };",
@@ -683,7 +823,9 @@ fn preparation_errors_and_instance_ownership() {
         renderer.render("chart", &Chart::new()),
         Err(EchartsError::WasmError(_))
     ));
-    js("echarts.init = originalInit;");
+    js(
+        "echarts.init = originalInit; delete globalThis.instance; delete globalThis.created; delete globalThis.initCalls; delete globalThis.setCalls; delete globalThis.originalInit;",
+    );
 }
 
 #[wasm_bindgen_test]
@@ -746,6 +888,15 @@ fn repeated_render_and_update_use_current_source() {
             .as_deref(),
         Some("second")
     );
+    instance
+        .update_with_opts(&make("return 'advanced';"), RenderOpts::new().silent(true))
+        .unwrap();
+    assert_eq!(
+        js("instance.getOption().tooltip[0].formatter()")
+            .as_string()
+            .as_deref(),
+        Some("advanced")
+    );
     let again = renderer
         .render("chart", &read_back(&make("return 'third';")))
         .unwrap();
@@ -756,7 +907,58 @@ fn repeated_render_and_update_use_current_source() {
             .as_deref(),
         Some("third")
     );
-    js("instance.dispose()");
+    js("instance.dispose(); delete globalThis.instance;");
+}
+
+#[wasm_bindgen_test]
+async fn update_options_control_updated_event_delivery() {
+    setup();
+    let make = |value| {
+        Chart::new()
+            .animation(false)
+            .series(Pie::new().data(vec![value]))
+    };
+    let instance = WasmRenderer::new(400, 300)
+        .render("chart", &make(1))
+        .unwrap();
+    Reflect::set(&js_sys::global(), &"instance".into(), instance.as_ref()).unwrap();
+    js(r#"
+        globalThis.updatedCalls = 0;
+        globalThis.countUpdate = () => { updatedCalls++; };
+        instance.on('updated', countUpdate);
+    "#);
+    instance.update(&make(2)).unwrap();
+    let immediate = js("updatedCalls").as_f64();
+
+    js("updatedCalls = 0;");
+    instance
+        .update_with_opts(&make(3), RenderOpts::new().silent(true))
+        .unwrap();
+    let silent = js("updatedCalls").as_f64();
+    let silent_data = js("instance.getOption().series[0].data[0]").as_f64();
+
+    instance
+        .update_with_opts(&make(4), RenderOpts::new().lazy_update(true))
+        .unwrap();
+    let before_frame = js("updatedCalls").as_f64();
+    JsFuture::from(
+        js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            .unchecked_into::<Promise>(),
+    )
+    .await
+    .unwrap();
+    let after_frame = js("updatedCalls").as_f64();
+    js(
+        "instance.off('updated', countUpdate); delete globalThis.countUpdate; delete globalThis.updatedCalls; delete globalThis.instance;",
+    );
+    instance.dispose().unwrap();
+    js("document.getElementById('charming-test-root').remove();");
+
+    assert_eq!(immediate, Some(1.0));
+    assert_eq!(silent, Some(0.0));
+    assert_eq!(silent_data, Some(3.0));
+    assert_eq!(before_frame, Some(0.0));
+    assert_eq!(after_frame, Some(1.0));
 }
 
 #[wasm_bindgen_test]
