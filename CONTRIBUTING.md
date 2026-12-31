@@ -34,26 +34,20 @@ python3 scripts/check.py run nix-smoke
 python3 scripts/check.py run nix-full
 ```
 
-Run the manual Chromium callback acceptance target with the browser and driver
-from the flake's locked nixpkgs:
-
-```sh
-nix shell --inputs-from . nixpkgs#chromium nixpkgs#chromedriver --command nix develop --no-update-lock-file --command python3 scripts/check.py run wasm-browser
-```
-
-On Apple Silicon macOS, use the browser-test shell instead. It supplies Chrome
-for Testing and a matching ChromeDriver without using your installed browser:
+Run the manual browser acceptance tasks in the `wasm-browser` development
+shell on Linux and Apple Silicon macOS. It supplies Chromium on Linux and
+Chrome for Testing on macOS, with a matching ChromeDriver:
 
 ```sh
 nix develop .#wasm-browser --no-update-lock-file --command python3 scripts/check.py run wasm-browser
+nix develop .#wasm-browser --no-update-lock-file --command python3 scripts/check.py run echarts6-browser
 ```
 
-This target uses temporary runner/WebDriver configuration and embedded ECharts
-6.1.0. It runs WASM assembly and exported JavaScript expressions in Chromium.
-Additional manual ECharts 6 acceptance tasks are:
+`wasm-browser` uses temporary runner/WebDriver configuration and embedded
+ECharts 6.1.0. It runs WASM assembly and exported JavaScript expressions in
+the browser. Additional manual ECharts 6 acceptance tasks are:
 
 ```sh
-nix shell --inputs-from . nixpkgs#chromium nixpkgs#chromedriver --command nix develop --no-update-lock-file --command python3 scripts/check.py run echarts6-browser
 nix develop --no-update-lock-file --command python3 scripts/check.py run echarts6-raster
 nix develop --no-update-lock-file --command python3 scripts/check.py run snapshots
 ```

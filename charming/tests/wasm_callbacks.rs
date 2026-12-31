@@ -103,6 +103,145 @@ fn renderer_selection_and_instance_reuse() {
     }
 }
 
+fn toolbox_chart(name: &str, image_type: SaveAsImageType) -> Chart {
+    Chart::new().animation(false).toolbox(
+        Toolbox::new()
+            .feature(Feature::new().save_as_image(SaveAsImage::new().name(name).type_(image_type))),
+    )
+}
+
+#[wasm_bindgen_test]
+fn toolbox_download_matches_the_live_renderer() {
+    setup();
+    let host = js("document.getElementById('chart')").unchecked_into::<web_sys::Element>();
+    let chart = toolbox_chart("created", SaveAsImageType::Svg);
+    let original = serde_json::to_string(&chart).unwrap();
+    let mut downloads = Vec::new();
+    let mut capture = || {
+        downloads.push(eval(r#"
+            (() => {
+                const chart = echarts.getInstanceByDom(document.getElementById('chart'));
+                const view = chart.getViewOfComponentModel(chart.getModel().getComponent('toolbox'));
+                const anchor = HTMLAnchorElement.prototype;
+                const dispatch = Object.getOwnPropertyDescriptor(anchor, 'dispatchEvent');
+                let name, href;
+                anchor.dispatchEvent = function() {
+                    ({download: name, href} = this);
+                    return true;
+                };
+                try {
+                    view.group.children().find(el => el.__title).trigger('click', {});
+                } finally {
+                    if (dispatch) Object.defineProperty(anchor, 'dispatchEvent', dispatch);
+                    else delete anchor.dispatchEvent;
+                }
+                const [header, data] = href.split(',', 2);
+                const png = header === 'data:image/png;base64' &&
+                    atob(data).startsWith('\x89PNG\r\n\x1a\n');
+                const svg = header === 'data:image/svg+xml;charset=UTF-8' &&
+                    decodeURIComponent(data).startsWith('<svg');
+                return {name, format: png ? 'png' : svg ? 'svg' : header};
+            })()
+        "#));
+    };
+    let result = (|| -> Result<bool, EchartsError> {
+        let instance = WasmRenderer::new(400, 300)
+            .renderer(Renderer::Canvas)
+            .render("chart", &chart)?;
+        capture();
+        let svg = WasmRenderer::new(400, 300).renderer(Renderer::Svg);
+        let reused = svg.render_into(&host, &toolbox_chart("reused", SaveAsImageType::Svg))?;
+        capture();
+        instance.update(&toolbox_chart("updated", SaveAsImageType::Svg))?;
+        capture();
+        instance.replace(&toolbox_chart("replaced", SaveAsImageType::Svg))?;
+        capture();
+        instance.dispose()?;
+        for (renderer, name, image_type) in [
+            (Renderer::Svg, "svg-with-png", SaveAsImageType::Png),
+            (Renderer::Svg, "svg-with-svg", SaveAsImageType::Svg),
+            (Renderer::Canvas, "canvas-with-png", SaveAsImageType::Png),
+        ] {
+            let instance = WasmRenderer::new(400, 300)
+                .renderer(renderer)
+                .render_into(&host, &toolbox_chart(name, image_type))?;
+            capture();
+            instance.dispose()?;
+        }
+        Ok(JsValue::from(reused) == JsValue::from(instance))
+    })();
+    js(
+        "echarts.dispose(document.getElementById('chart')); document.getElementById('charming-test-root').remove();",
+    );
+    assert!(result.unwrap(), "the Canvas instance should be reused");
+    assert_eq!(serde_json::to_string(&chart).unwrap(), original);
+    let expected = [
+        ("created.png", "png"),
+        ("reused.png", "png"),
+        ("updated.png", "png"),
+        ("replaced.png", "png"),
+        ("svg-with-png.svg", "svg"),
+        ("svg-with-svg.svg", "svg"),
+        ("canvas-with-png.png", "png"),
+    ];
+    assert_eq!(downloads.len(), expected.len());
+    for (download, (name, format)) in downloads.into_iter().zip(expected) {
+        let download = download.unwrap();
+        let field = |key: &str| Reflect::get(&download, &key.into()).unwrap().as_string();
+        assert_eq!(field("name").as_deref(), Some(name));
+        assert_eq!(field("format").as_deref(), Some(format), "{name}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn toolbox_painter_failure_respects_instance_ownership() {
+    setup();
+    let renderer = WasmRenderer::new(400, 300).renderer(Renderer::Canvas);
+    let chart = toolbox_chart("painter-failure", SaveAsImageType::Svg);
+    for reuse in [false, true] {
+        let existing = reuse.then(|| renderer.render("chart", &Chart::new()).unwrap());
+        js(r#"
+            globalThis.savedToolboxInit = echarts.init;
+            globalThis.toolboxSetCalls = 0;
+            echarts.init = function(...args) {
+                const chart = savedToolboxInit(...args);
+                globalThis.toolboxInstance = chart;
+                chart.getZr = () => { throw new Error('toolbox painter lookup failed'); };
+                chart.setOption = () => { toolboxSetCalls++; };
+                return chart;
+            };
+        "#);
+        let result = renderer.render("chart", &chart);
+        let observed = js(r#"
+            (() => {
+                echarts.init = savedToolboxInit;
+                const chart = toolboxInstance;
+                const live = echarts.getInstanceByDom(document.getElementById('chart'));
+                const observed = {live, disposed: !!chart.isDisposed(), calls: toolboxSetCalls};
+                delete chart.getZr;
+                delete chart.setOption;
+                live?.dispose();
+                delete globalThis.savedToolboxInit;
+                delete globalThis.toolboxInstance;
+                delete globalThis.toolboxSetCalls;
+                return observed;
+            })()
+        "#);
+        assert!(
+            matches!(result, Err(EchartsError::WasmError(message)) if message.contains("toolbox painter lookup failed")),
+            "reuse={reuse}"
+        );
+        let field = |key: &str| Reflect::get(&observed, &key.into()).unwrap();
+        assert_eq!(field("calls").as_f64(), Some(0.0));
+        assert_eq!(field("disposed").as_bool(), Some(!reuse));
+        assert_eq!(
+            field("live"),
+            existing.map_or(JsValue::UNDEFINED, JsValue::from)
+        );
+    }
+    js("document.getElementById('charming-test-root').remove();");
+}
+
 const FRUIT_FILL: &str = "#2468ac";
 const FRUIT_SELECTED_FILL: &str = "#e76f51";
 

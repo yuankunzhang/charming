@@ -20,18 +20,11 @@ pub struct WasmRenderer {
 }
 
 /// Rendering backend used when creating a browser chart.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Renderer {
     Canvas,
     Svg,
-}
-
-impl Renderer {
-    fn as_str(&self) -> &str {
-        match self {
-            Renderer::Canvas => "canvas",
-            Renderer::Svg => "svg",
-        }
-    }
 }
 
 impl WasmRenderer {
@@ -131,13 +124,12 @@ impl WasmRenderer {
                 width: self.width,
                 height: self.height,
                 locale: self.locale.as_deref(),
-                renderer: match self.renderer.as_ref() {
-                    Some(renderer) => renderer.as_str(),
-                    None => match chart.save_as_image_type() {
-                        Some(SaveAsImageType::Svg) => "svg",
-                        _ => "canvas",
-                    },
-                },
+                renderer: self
+                    .renderer
+                    .unwrap_or_else(|| match chart.save_as_image_type() {
+                        Some(SaveAsImageType::Svg) => Renderer::Svg,
+                        _ => Renderer::Canvas,
+                    }),
             })
             .map_err(|error| EchartsError::WasmError(error.to_string()))?,
         )
@@ -147,11 +139,14 @@ impl WasmRenderer {
                 "existing ECharts instance belongs to a different element".to_owned(),
             ));
         }
-        if let Err(error) = echarts.set_option(option) {
+        let result = echarts
+            .toolbox_option(chart, option)
+            .and_then(|option| echarts.set_option(option).map_err(wasm_error));
+        if let Err(error) = result {
             if is_new {
                 let _ = echarts.dispose();
             }
-            return Err(wasm_error(error));
+            return Err(error);
         }
 
         Ok(echarts)
@@ -206,15 +201,43 @@ impl Echarts {
     /// Existing instances are retained on failure; updates do not promise rollback.
     /// Later interaction callback errors are handled by the JavaScript runtime.
     pub fn update(&self, chart: &Chart) -> Result<(), EchartsError> {
-        self.set_option(prepare(chart)?).map_err(wasm_error)
+        let option = self.toolbox_option(chart, prepare(chart)?)?;
+        self.set_option(option).map_err(wasm_error)
     }
 
     /// Replace all options. Call this with the complete current chart before changing theme.
     pub fn replace(&self, chart: &Chart) -> Result<(), EchartsError> {
         let options = js_sys::Object::new();
         js_sys::Reflect::set(&options, &"notMerge".into(), &true.into()).map_err(wasm_error)?;
-        self.set_option_with_options(prepare(chart)?, options.into())
+        let option = self.toolbox_option(chart, prepare(chart)?)?;
+        self.set_option_with_options(option, options.into())
             .map_err(wasm_error)
+    }
+
+    fn toolbox_option(&self, chart: &Chart, option: JsValue) -> Result<JsValue, EchartsError> {
+        if matches!(chart.save_as_image_type(), Some(SaveAsImageType::Svg))
+            && self
+                .get_zr()
+                .and_then(|zr| zr.painter())
+                .and_then(|painter| painter.get_type())
+                .map_err(wasm_error)?
+                == "canvas"
+        {
+            // Canvas encodes PNG for an SVG request, but the toolbox uses the requested extension.
+            let mut save_as_image = option.clone();
+            for key in ["toolbox", "feature", "saveAsImage"] {
+                save_as_image =
+                    js_sys::Reflect::get(&save_as_image, &key.into()).map_err(wasm_error)?;
+            }
+            if !js_sys::Reflect::set(&save_as_image, &"type".into(), &"png".into())
+                .map_err(wasm_error)?
+            {
+                return Err(EchartsError::WasmError(
+                    "could not set toolbox saveAsImage.type to png".to_owned(),
+                ));
+            }
+        }
+        Ok(option)
     }
 
     /// Change theme after [`Self::replace`]; merge-only updates may not survive a theme change.
@@ -291,7 +314,7 @@ struct ChartInit<'a> {
     height: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     locale: Option<&'a str>,
-    renderer: &'a str,
+    renderer: Renderer,
 }
 
 /// A fixed pixel dimension or the current container dimension.

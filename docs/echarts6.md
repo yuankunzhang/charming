@@ -118,8 +118,12 @@ Resource registration belongs to the renderer environment, not saved Chart JSON.
 
 HTML and WASM register the source for bundled/custom themes before `init` and
 pass the selected theme and locale to the engine. For these renderers, a toolbox
-`SaveAsImageType::Svg` selects the SVG painter; otherwise they use canvas. Native
-rendering uses SVG internally, including PNG conversion.
+`SaveAsImageType::Svg` selects SVG automatically for a new chart, with Canvas
+as the default. In WASM, use `WasmRenderer::new(600, 400).renderer(Renderer::Svg)`
+or `Renderer::Canvas` to override the automatic choice. Reused instances keep
+their renderer until disposed. The WASM toolbox downloads PNG for a Canvas
+instance configured with `SaveAsImageType::Svg`. Native rendering uses SVG
+internally, including PNG conversion.
 
 ECharts 6.1 reconstructs options when changing theme. Keep the complete current
 Chart in application state and replace it immediately before every theme change:
