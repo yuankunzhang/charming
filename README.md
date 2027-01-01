@@ -14,7 +14,7 @@ Highlights:
 
 ## JavaScript callbacks and saved charts
 
-Charming 0.7.0 stores JavaScript source in the same form on native and WASM
+Charming 0.8.0 stores JavaScript source in the same form on native and WASM
 targets. `JsFunction::from` accepts a complete function expression; `JsFunction::new_with_args(args, body)` builds one. Construction,
 cloning and serialization do not execute JavaScript. Equality compares source
 text and ordering is lexicographic.
@@ -239,13 +239,19 @@ tracked in [#23](https://github.com/yuankunzhang/charming/issues/23).
 
 Refer to the documentation of the [`Chart`](https://docs.rs/charming/latest/charming/struct.Chart.html) struct for how to create a chart with various components.
 
-For standalone HTML, run `cargo add charming` to use the default `html` feature.
+For standalone HTML, add Charming with the default `html` feature.
+
+```toml
+[dependencies]
+charming = "0.8"
+```
+
 See [Renderers](#renderers) for HTML, native image and browser WebAssembly examples.
 
 To render this Nightingale pie chart to SVG in a native program, enable `ssr`.
 
 ```sh
-cargo add charming --features ssr
+cargo add charming@0.8 --features ssr
 ```
 
 ```rust
@@ -347,7 +353,7 @@ renderer.save(&chart, "chart.svg")?;
 
 #### Native raster images
 
-Enable `ssr-raster` with `cargo add charming --features ssr-raster`.
+Enable `ssr-raster` with `cargo add charming@0.8 --features ssr-raster`.
 
 ```rust
 use charming::{ImageFormat, ImageRenderer};
