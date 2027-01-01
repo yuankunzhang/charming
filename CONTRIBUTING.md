@@ -130,7 +130,7 @@ latest stable.
 Preserve Rust API and serialized JSON compatibility when changing chart models.
 Explain intentional compatibility changes in the pull request. The native task
 builds the workspace, generates `img_test`, then runs existing tests, including
-87 SSR (server-side rendering) image snapshots. Keep their baselines and
+91 SSR (server-side rendering) image snapshots. Keep their baselines and
 assertions meaningful. Native `--all-features` linting does not establish WASM
 target support or a complete feature matrix. Browser execution and raster runtime
 acceptance remain manual tasks outside automatic CI.

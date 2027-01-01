@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **Breaking WASM API.** Move live chart operations from `WasmRenderer` onto
   `Echarts` and replace both resize entry points with fallible typed `resize`
@@ -76,6 +76,10 @@
   values are omitted on serialization. Explicit `false` and zeros are preserved.
   Previously ignored keys now require a boolean for `silent` and numbers for
   `z` and `zlevel`. Wrong types can cause deserialization to fail.
+- Document direct and batched payloads of the existing WASM `datazoom` event
+  ([#249](https://github.com/yuankunzhang/charming/pull/249)). The action type is
+  `dataZoom`. Browser tests cover both payload shapes, a zero bound, and callback
+  removal.
 - Previously ignored values can now fail deserialization if they are invalid
   for the new fields. Check `padAngle`, visual map `text`, the new selection,
   transition and animation options, and new Candlestick and shared `MarkPoint`
