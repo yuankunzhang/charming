@@ -1,8 +1,9 @@
 use charming::{
     Chart,
     component::{
-        Aria, AriaData, AriaLabel, Axis, Calendar, Grid, Matrix, MatrixCell, MatrixCells,
-        MatrixDimension, MatrixDimensionCell, MatrixDimensionLevel, Toolbox, VisualMap,
+        Aria, AriaData, AriaLabel, Axis, Calendar, Decal, DecalItem, Grid, Matrix, MatrixCell,
+        MatrixCells, MatrixDimension, MatrixDimensionCell, MatrixDimensionLevel, Toolbox,
+        VisualMap,
     },
     datatype::DataPointItem,
     dim,
@@ -10,7 +11,7 @@ use charming::{
         AnimationTime, AxisLabel, AxisType, Blur, BlurScope, CoordinateSystem,
         CoordinateSystemUsage, Cursor, DimensionEncode, DivideShape, Easing, Emphasis, Formatter,
         ItemStyle, JsFunction, MarkArea, MarkAreaData, MarkLine, MarkLineVariant, MarkPoint,
-        Select, SelectedMode, SeriesKey, TimeFormatterEntry, TimeFormatterValue, TimeUnit,
+        Select, SelectedMode, SeriesKey, Symbol, TimeFormatterEntry, TimeFormatterValue, TimeUnit,
         UniversalTransition,
     },
     series::{
@@ -29,6 +30,57 @@ fn roundtrip(chart: Chart) -> Value {
     // Exercise the renderer's typed source walk as well as ordinary JSON serde.
     restored.to_javascript().unwrap();
     json
+}
+
+#[test]
+fn item_style_decals_roundtrip_alongside_aria_patterns() {
+    let defaults = Decal::new()
+        .show(true)
+        .decals(vec![DecalItem::new().symbol(Symbol::Circle)]);
+    let triangle = DecalItem::new().symbol(Symbol::Triangle).symbol_size(0.5);
+    let diamond = DecalItem::new().symbol(Symbol::Diamond);
+    let bars = Bar::new()
+        .item_style(ItemStyle::new().decal(triangle))
+        .data(vec![
+            DataPointItem::new(1).item_style(ItemStyle::new().decal(diamond)),
+            DataPointItem::new(2).item_style(ItemStyle::new().color("blue")),
+        ]);
+    let json = roundtrip(
+        Chart::new()
+            .aria(Aria::new().enabled(true).decal(defaults))
+            .series(bars),
+    );
+    assert_eq!(
+        json["aria"]["decal"],
+        json!({"show": true, "decals": [{"symbol": "circle"}]})
+    );
+    let series = &json["series"][0];
+    assert_eq!(
+        series["itemStyle"]["decal"],
+        json!({"symbol": "triangle", "symbolSize": 0.5})
+    );
+    assert_eq!(
+        series["data"][0]["itemStyle"]["decal"],
+        json!({"symbol": "diamond"})
+    );
+    assert_eq!(series["data"][1]["itemStyle"], json!({"color": "blue"}));
+}
+
+#[test]
+fn item_style_decal_roundtrips() {
+    for decal in [
+        json!({"symbol": "triangle", "symbolSize": 0.5, "dashArrayY": [2, 3]}),
+        json!({"symbol": ["rect", "circle"], "dashArrayX": [[3, 2], 1]}),
+    ] {
+        let json = json!({"decal": decal});
+        let style: ItemStyle = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(style).unwrap(), json);
+    }
+
+    for decal in [json!(null), json!("none")] {
+        let style: ItemStyle = serde_json::from_value(json!({"decal": decal})).unwrap();
+        assert_eq!(serde_json::to_value(style).unwrap(), json!({}));
+    }
 }
 
 #[test]

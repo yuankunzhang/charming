@@ -1,7 +1,7 @@
 use super::JsFunction;
 use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, PartialOrd, Clone)]
 pub enum Symbol {
     Circle,
     Rect,

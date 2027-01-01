@@ -1,6 +1,26 @@
 use super::{BorderCap, BorderJoin, border_type::BorderType, color::Color};
+use crate::component::DecalItem;
 use charming_macros::CharmingSetters;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+// ECharts 6.1 assigns `dirty` to the decal object, which throws on the string
+// "none". Continue omitting that value when reading an existing chart.
+fn deserialize_decal<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<DecalItem>>, D::Error> {
+    #[derive(Deserialize)]
+    enum Decal {
+        #[serde(rename = "none")]
+        Disabled,
+        #[serde(untagged)]
+        Pattern(Box<DecalItem>),
+    }
+
+    Ok(match Option::<Decal>::deserialize(deserializer)? {
+        Some(Decal::Pattern(pattern)) => Some(pattern),
+        Some(Decal::Disabled) | None => None,
+    })
+}
 
 #[serde_with::apply(
   Option => #[serde(skip_serializing_if = "Option::is_none")],
@@ -27,6 +47,8 @@ pub struct ItemStyle {
     shadow_blur: Option<f64>,
     shadow_offset_x: Option<f64>,
     shadow_offset_y: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_decal")]
+    decal: Option<Box<DecalItem>>,
 }
 
 impl From<Color> for ItemStyle {

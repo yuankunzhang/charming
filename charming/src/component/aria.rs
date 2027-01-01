@@ -5,6 +5,13 @@ use crate::{
 use charming_macros::CharmingSetters;
 use serde::{Deserialize, Serialize};
 
+#[derive(Serialize, Deserialize, Debug, PartialEq, PartialOrd, Clone)]
+#[serde(untagged)]
+enum DecalSymbol {
+    Single(Symbol),
+    Multiple(Vec<String>),
+}
+
 /**
 A single decal pattern.
  */
@@ -12,11 +19,11 @@ A single decal pattern.
   Option => #[serde(skip_serializing_if = "Option::is_none")],
   Vec => #[serde(default, skip_serializing_if = "Vec::is_empty")]
 )]
-#[derive(Serialize, Deserialize, CharmingSetters, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, CharmingSetters, Debug, PartialEq, PartialOrd, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DecalItem {
-    /// The symbol type of the decal.
-    symbol: Option<Symbol>,
+    #[charming_skip_setter]
+    symbol: Option<DecalSymbol>,
     /// The size of symbol relative to decal, ranging from 0 to 1.
     symbol_size: Option<f64>,
     /// Whether to keep the aspect ratio of the pattern.
@@ -39,6 +46,14 @@ pub struct DecalItem {
     /// The upper limit of the height of the generated pattern before it is
     /// duplicated.
     max_tile_height: Option<f64>,
+}
+
+impl DecalItem {
+    /// The symbol type of the decal.
+    pub fn symbol<S: Into<Symbol>>(mut self, symbol: S) -> Self {
+        self.symbol = Some(DecalSymbol::Single(symbol.into()));
+        self
+    }
 }
 
 /**
